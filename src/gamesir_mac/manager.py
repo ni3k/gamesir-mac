@@ -13,11 +13,13 @@ from typing import Any
 
 from . import debuglog, macos_bt, registry
 from .devices.base import DeviceError, Session
+from .devices.experimental import RegisterSession
 from .devices.nova2lite import Nova2LiteSession
 from .devices.supernova import SuperNovaSession
 from .protocols import supernova as sn
 from .simulator import make_demo_sessions
 from .transports import ble, hid_usb
+from .transports.register_hid import RegisterHidTransport
 from .transports.ds4_hid import Ds4InputMonitor
 from .transports.gamesir_hid import GameSirHidMonitor
 
@@ -39,6 +41,7 @@ class Manager:
         self._ds4_monitor: Ds4InputMonitor | None = None
         self._gamesir_hid_monitor: GameSirHidMonitor | None = None
         self._ble_names: dict[str, str] = {}
+        self._experimental_failed: dict[str, float] = {}
         self._ble_known: dict[str, str] = self._load_known_ble()
 
     @staticmethod
@@ -204,9 +207,12 @@ class Manager:
                     "id": f"guide:tarantula_pro:{first}",
                     "model_id": "tarantula_pro",
                     "guide_only": True,
+                    "experimental": True,
+                    "config": "experimental",
                     "transport": "USB HID 0xFFA0 (shared dongle PID)",
                     "identity": "3537:103E",
-                    "note": sn_error or "Shared dongle PID answered as a non-Super-Nova device.",
+                    "note": (sn_error or "Shared dongle PID answered as a non-Super-Nova device.")
+                    + " Experimental support — please file a GitHub issue with your debug log.",
                 }
             )
         elif not sn_found and sn_error:
@@ -241,6 +247,59 @@ class Manager:
                     f"Nova 2 Lite channel found ({pid:04x}) but could not be opened: {exc}"
                 )
 
+        # Experimental: 0x0F register-protocol controllers (Cyclone 2, G7 Pro 8K,
+        # K2, Tegenaria Lite, Tarantula CE, …) over the 0xFFF0 collection.
+        register_sessions: dict[str, str] = {}
+        try:
+            register_entries = hid_usb.find_register_usb()
+        except Exception:
+            register_entries = []
+        for entry in register_entries:
+            pid = int(entry.get("product_id", 0))
+            candidates = registry.find_models_for_pid(pid)
+            if not candidates:
+                continue
+            model, mode = next(
+                ((m, md) for m, md in candidates if m.protocol == "register"),
+                (candidates[0][0], candidates[0][1]),
+            )
+            if model.protocol != "register":
+                continue
+            if model.id in register_sessions:
+                continue
+            path_str = str(entry.get("path_str", ""))
+            sid = f"experimental:register:{pid:04x}:{path_str}"
+            if sid in self._sessions:
+                present.add(sid)
+                register_sessions[model.id] = sid
+                continue
+            fail_key = f"{pid:04x}:{path_str}"
+            now = time.monotonic()
+            if now - self._experimental_failed.get(fail_key, 0.0) < 15.0:
+                continue
+            transport = None
+            try:
+                transport = RegisterHidTransport.open(entry["path"])
+                session = RegisterSession(
+                    transport,
+                    model,
+                    connection=mode.connection,
+                    identity=f"3537:{pid:04X}",
+                    transport_name=f"USB HID 0xFFF0 ({mode.label})",
+                )
+                if not session.probe():
+                    raise DeviceError("no response to experimental 0x0F probe")
+                self._sessions[sid] = session
+                present.add(sid)
+                register_sessions[model.id] = sid
+                self._experimental_failed.pop(fail_key, None)
+                log.info("Experimental controller connected: %s PID %04x %s", model.name, pid, path_str)
+            except Exception as exc:
+                log.warning("Experimental register probe failed on %s (%s): %s", model.name, path_str, exc)
+                if transport is not None:
+                    transport.close()
+                self._experimental_failed[fail_key] = now
+
         # Drop auto-discovered sessions that disappeared (keep BLE/manual ones).
         for sid in list(self._sessions):
             if sid in self._manual:
@@ -252,9 +311,16 @@ class Manager:
                     pass
                 self._sessions.pop(sid, None)
 
-        # Guide-only entries for other GameSir USB devices.
+        # Experimental entries for other GameSir USB devices.  Register-family
+        # controllers that opened above are real sessions; everything else is
+        # listed with Test + connection guide and a clear experimental notice.
         guides = list(self._guide_detected)
         seen_model: set[str] = set()
+        for g in guides:
+            if g.get("model_id"):
+                seen_model.add(str(g["model_id"]))
+            g["experimental"] = True
+            g["config"] = "experimental"
         for entry in all_hid:
             vid = int(entry.get("vendor_id", 0))
             pid = int(entry.get("product_id", 0))
@@ -270,6 +336,25 @@ class Manager:
                 continue
             candidates = registry.find_models_for_pid(pid)
             if not candidates:
+                key = f"unknown:{pid:04x}"
+                if key in seen_model:
+                    continue
+                seen_model.add(key)
+                guides.append(
+                    {
+                        "id": f"guide:unknown_gamesir:{pid:04x}",
+                        "model_id": "unknown_gamesir",
+                        "model_name": f"GameSir controller (3537:{pid:04X})",
+                        "guide_only": True,
+                        "experimental": True,
+                        "config": "experimental",
+                        "transport": "USB HID",
+                        "identity": f"3537:{pid:04X}",
+                        "product": entry.get("product_string") or "",
+                        "note": "Unrecognized GameSir controller — experimental support. "
+                        "Please file a GitHub issue with your debug log.",
+                    }
+                )
                 continue
             model = candidates[0][0]
             if model.id == "supernova" and any(
@@ -280,21 +365,35 @@ class Manager:
                 s for s in self._sessions if s.startswith("nova2lite:")
             ):
                 continue
+            if model.id in register_sessions:
+                continue
             key = model.id
             if key in seen_model:
                 continue
-            if any(g.get("model_id") == model.id for g in guides):
-                continue
             seen_model.add(key)
+            if model.protocol == "register":
+                note = (
+                    f"Experimental support — {model.name} detected, but the 0x0F "
+                    "config channel did not answer on this connection. Use Test, or "
+                    "file a GitHub issue with your debug log."
+                )
+            else:
+                note = (
+                    f"Experimental support — {model.name} detected. Live Test and "
+                    "connection help are available; settings editing is not implemented "
+                    "for this model yet. Please file a GitHub issue with your debug log."
+                )
             guides.append(
                 {
                     "id": f"guide:{model.id}:{pid:04x}",
                     "model_id": model.id,
                     "guide_only": True,
+                    "experimental": True,
+                    "config": "experimental",
                     "transport": "USB HID",
                     "identity": f"3537:{pid:04X}" if vid == hid_usb.VID else f"{vid:04X}:{pid:04X}",
                     "product": entry.get("product_string") or "",
-                    "note": "Connection guidance available. Full editing for this model is not implemented yet.",
+                    "note": note,
                 }
             )
         self._guide_detected = guides
@@ -361,6 +460,9 @@ class Manager:
                         "charging": info.get("charging", False),
                         "firmware": info.get("firmware"),
                         "config": info.get("config", "guide"),
+                        "experimental": bool(
+                            info.get("experimental") or info.get("config") == "experimental"
+                        ),
                         "guide_only": False,
                         "active": sid == self._active_id,
                         "demo": self._demo,
@@ -384,14 +486,15 @@ class Manager:
                         "id": g["id"],
                         "session_id": g["id"],
                         "model_id": g["model_id"],
-                        "model": model.name if model else g["model_id"],
+                        "model": model.name if model else (g.get("model_name") or g["model_id"]),
                         "connection": "usb",
                         "transport": g.get("transport", "USB HID"),
                         "identity": g.get("identity", ""),
                         "battery": None,
                         "charging": False,
                         "firmware": None,
-                        "config": "guide",
+                        "config": g.get("config", "experimental"),
+                        "experimental": bool(g.get("experimental", True)),
                         "guide_only": True,
                         "active": False,
                         "demo": False,
@@ -429,6 +532,9 @@ class Manager:
             note = "Input only. To edit settings: click Pair over Bluetooth (Home + A) or use the 2.4 GHz dongle."
         else:
             note = f"Connected over Bluetooth as “{name}” (input only). To edit settings, use Pair over Bluetooth (Home + A) or the 2.4 GHz dongle / USB-C."
+        experimental = model_id not in ("supernova", "nova2lite")
+        if experimental:
+            note += " Experimental support — please file a GitHub issue with your debug log."
         addr = bt.get("address") or ""
         is_settings_channel = name == "GameSir-Nova Pro" or (
             name.startswith("GameSir-Nova") and "_" in name
@@ -446,7 +552,8 @@ class Manager:
             "battery": bt.get("battery"),
             "charging": False,
             "firmware": None,
-            "config": "guide",
+            "config": "experimental" if experimental else "guide",
+            "experimental": experimental,
             "guide_only": True,
             "active": False,
             "demo": False,
@@ -680,6 +787,21 @@ class Manager:
             }
 
     def guide(self, model_id: str | None = None) -> dict[str, Any]:
+        if model_id == "unknown_gamesir":
+            guide = registry.default_guide()
+            model = {
+                "id": "unknown_gamesir",
+                "name": "Unknown GameSir controller",
+                "family": "GameSir USB",
+                "protocol": "unknown",
+                "config": "experimental",
+                "notes": [
+                    "Experimental support: this GameSir product ID is not in the model table yet.",
+                    "Use Test to check buttons and sticks, then file a GitHub issue with your debug log.",
+                ],
+                "guide": guide,
+            }
+            return {"model": model, "guide": guide}
         if model_id == "bluetooth_connected":
             guide = registry.default_guide()
             model = {

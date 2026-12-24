@@ -4,6 +4,7 @@
 const $ = (s) => document.querySelector(s);
 const token = new URLSearchParams(location.search).get('token') || '';
 const PROFILE_KEY = 'gamesir-mac-profiles-v1';
+const ISSUES_URL = 'https://github.com/ni3k/gamesir-mac/issues/new?template=experimental-controller.yml';
 
 const app = {
   devices: [],
@@ -257,6 +258,7 @@ function renderDeviceList() {
   $('#deviceCount').textContent = String(real.length);
   for (const d of app.devices) {
     const isGuideOnly = d.guide_only;
+    const exp = !!(d.experimental || d.config === 'experimental');
     const isBtConnected = isGuideOnly && String(d.connection || '').toLowerCase().includes('bluetooth');
     const active = isGuideOnly
       ? (app.guideOnly && app.guideOnly.device.id === d.id)
@@ -267,10 +269,11 @@ function renderDeviceList() {
       if (d.settings_channel) tags.push(el('span', { class: 'tag tag-blue', text: 'Settings' }));
       else tags.push(el('span', { class: 'tag tag-yellow', text: 'Input only' }));
     } else if (isGuideOnly) {
-      tags.push(el('span', { class: 'tag tag-yellow', text: 'Guide only' }));
+      tags.push(el('span', { class: exp ? 'tag tag-orange' : 'tag tag-yellow', text: exp ? 'Experimental' : 'Guide only' }));
     } else if (d.config === 'full') {
       tags.push(el('span', { class: 'tag tag-green', text: 'Full settings' }));
     }
+    if (exp && (isBtConnected || !isGuideOnly)) tags.push(el('span', { class: 'tag tag-orange', text: 'Experimental' }));
     if ((!isGuideOnly || isBtConnected) && d.battery !== null && d.battery !== undefined) {
       tags.push(el('span', { class: 'tag tag-blue', text: `${d.battery}%${d.charging ? ' ⚡' : ''}` }));
     } else if (d.charging) {
@@ -285,7 +288,7 @@ function renderDeviceList() {
       d._sub = subText;
     }
     const btn = el('button', {
-      class: `device-item ${active ? 'active' : ''} ${isGuideOnly ? 'guide' : ''}`,
+      class: `device-item ${active ? 'active' : ''} ${isGuideOnly ? 'guide' : ''} ${exp ? 'experimental' : ''}`,
       onclick: () => selectDevice(d),
       title: isGuideOnly ? 'Open test & connection help' : 'Open this controller',
     },
@@ -314,7 +317,7 @@ function renderModelList() {
       onclick: () => openModelGuide(m.id),
     },
       el('span', { text: m.name }),
-      el('small', { text: m.config === 'full' ? 'full settings' : 'guide' }),
+      el('small', { text: m.config === 'full' ? 'full settings' : m.config === 'experimental' ? 'experimental' : 'guide' }),
     ));
   }
 }
@@ -440,11 +443,14 @@ function connectionBadgeClass(conn) {
 
 function renderHero(info, opts = {}) {
   const guideOnly = !!opts.guideOnly;
+  const experimental = !!(info.experimental || info.config === 'experimental' || opts.experimental);
   $('#heroIcon').innerHTML = ICON_PAD;
   $('#heroName').textContent = info.model || 'GameSir controller';
   const badge = $('#heroBadge');
-  badge.textContent = guideOnly ? 'Guide only' : connectionLabel(info.connection);
-  badge.className = 'badge ' + (guideOnly ? 'badge-yellow' : connectionBadgeClass(info.connection));
+  badge.textContent = guideOnly ? (experimental ? 'Experimental' : 'Guide only') : connectionLabel(info.connection);
+  badge.className = 'badge ' + (guideOnly ? (experimental ? 'badge-experimental' : 'badge-yellow') : connectionBadgeClass(info.connection));
+  const expBadge = $('#heroExperimentalBadge');
+  if (expBadge) expBadge.hidden = !(experimental && !guideOnly);
   $('#heroDemoBadge').hidden = !(info.demo || opts.demo);
   $('#heroSub').textContent = [info.family, info.identity].filter(Boolean).join(' · ');
 
@@ -641,6 +647,63 @@ function renderField(field) {
   return wrap;
 }
 
+function renderExperimentalBanner(experimental) {
+  const box = $('#experimentalBanner');
+  if (!box) return;
+  if (!experimental) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = '';
+  box.append(
+    el('div', { class: 'banner-copy' },
+      el('strong', { text: 'Experimental support' }),
+      el('span', { text: 'Not fully tested yet. If something doesn’t work, please open a GitHub issue and attach your debug log (run gamesir-mac --debug, reproduce, then download the log).' }),
+    ),
+    el('div', { class: 'banner-actions' },
+      el('a', { class: 'btn btn-small', href: ISSUES_URL, target: '_blank', rel: 'noopener', text: 'Report issue on GitHub' }),
+      app.debug ? el('button', { class: 'btn btn-small', text: 'Download debug log', onclick: (ev) => downloadDebugLog(ev.currentTarget) }) : null,
+    ),
+  );
+}
+
+function renderExperimentalGroup(group) {
+  const card = el('div', { class: 'card settings-group experimental-card' });
+  card.append(el('div', { class: 'card-head' }, el('div', {},
+    el('h3', { text: group.title || 'Experimental support' }),
+    group.note ? el('p', { class: 'group-note', text: group.note }) : null,
+  )));
+  const info = (app.state && app.state.info) || {};
+  const rows = [
+    ['Model', info.model],
+    ['Family', info.family],
+    ['Protocol', info.protocol],
+    ['Connection', connectionLabel(info.connection)],
+    ['Transport', info.transport],
+    ['Identity', info.identity],
+    ['Firmware', info.firmware],
+    ['Dongle firmware', info.dongle_firmware],
+  ].filter(([, v]) => v !== null && v !== undefined && v !== '');
+  if (rows.length) {
+    const dl = el('dl', { class: 'kv', style: 'margin-top:12px' });
+    for (const [k, v] of rows) dl.append(el('dt', { text: k }), el('dd', { text: String(v) }));
+    card.append(dl);
+  }
+  const actions = el('div', { class: 'experimental-actions' });
+  if ((group.actions || []).includes('vibration_test')) {
+    actions.append(el('button', {
+      class: 'btn btn-small', text: 'Send test pulse (75%)',
+      onclick: (ev) => sendVibrationPulse(75, 75, ev.currentTarget),
+    }));
+  }
+  actions.append(el('a', { class: 'btn btn-small', href: ISSUES_URL, target: '_blank', rel: 'noopener', text: 'Report issue on GitHub' }));
+  if (app.debug) actions.append(el('button', { class: 'btn btn-small', text: 'Download debug log', onclick: (ev) => downloadDebugLog(ev.currentTarget) }));
+  card.append(actions);
+  return card;
+}
+
 function renderFieldsGroup(group, cardExtra) {
   const card = el('div', { class: 'card settings-group' });
   card.append(el('div', { class: 'card-head' }, el('div', {},
@@ -814,7 +877,7 @@ const LIGHTING_PRESETS = [
   { name: 'Rainbow', color: { h: 0, s: 100, v: 100 }, effect: 4, speed: 60 },
   { name: 'Off', color: { h: 0, s: 0, v: 0 }, effect: 255, speed: 50 },
 ];
-const LIGHTING_EFFECT_CLASS = { 2: 'breathe', 3: 'flow', 4: 'rainbow', 255: 'off' };
+const LIGHTING_EFFECT_CLASS = { 2: 'breathe', 3: 'flow', 4: 'rainbow', 5: 'radar', 255: 'off' };
 const LIGHTING_COLORLESS = new Set([3, 4, 255]);
 
 function renderLightingGroup(group) {
@@ -914,11 +977,18 @@ function renderLightingGroup(group) {
   effectSub.append(el('div', { class: 'sub-title' }, el('span', { text: 'Effect' })));
   const chips = el('div', { class: 'effect-chips' });
   for (const ch of effectChoices) {
-    const b = el('button', { class: `effect-chip ${Number(ch.id) === effect ? 'active' : ''}`, type: 'button', text: ch.label });
-    b.addEventListener('click', () => {
-      app.draft.light.effect = Number(ch.id);
-      markDirty(); renderSettings();
+    const disabled = !!ch.disabled;
+    const b = el('button', {
+      class: `effect-chip ${Number(ch.id) === effect ? 'active' : ''} ${disabled ? 'disabled' : ''}`,
+      type: 'button', text: ch.label, disabled: disabled || null,
+      title: ch.note || (disabled ? 'Not supported on this firmware' : null),
     });
+    if (!disabled) {
+      b.addEventListener('click', () => {
+        app.draft.light.effect = Number(ch.id);
+        markDirty(); renderSettings();
+      });
+    }
     chips.append(b);
   }
   effectSub.append(chips);
@@ -954,22 +1024,27 @@ function renderSettings() {
     else if (group.type === 'colors') node = renderColorsGroup(group);
     else if (group.type === 'lighting') node = renderLightingGroup(group);
     else if (group.type === 'profile') node = renderProfileGroup(group);
+    else if (group.type === 'experimental') node = renderExperimentalGroup(group);
     if (node) root.append(node);
   }
   renderApplyBar();
   if (app.applying) setSettingsBusy(true);
 }
 
-async function testVibration(btn) {
-  const v = (app.draft && app.draft.vibration) || {};
-  const left = v.left_grip ?? v.left ?? 50;
-  const right = v.right_grip ?? v.right ?? left;
+async function sendVibrationPulse(left, right, btn) {
   setButtonBusy(btn, true, 'Sending…');
   try {
     await api('/api/test-vibration', { method: 'POST', body: { left, right }, busyText: 'Sending vibration test…' });
     toast('Test pulse sent to the controller.', 'ok', 2200);
   } catch (e) { toast(e.message, 'error'); }
   finally { setButtonBusy(btn, false); }
+}
+
+async function testVibration(btn) {
+  const v = (app.draft && app.draft.vibration) || {};
+  const left = v.left_grip ?? v.left ?? 50;
+  const right = v.right_grip ?? v.right ?? left;
+  await sendVibrationPulse(left, right, btn);
 }
 
 async function switchProfile(slot, btn) {
@@ -1286,6 +1361,7 @@ function renderGuideOnly() {
   $('#emptyState').hidden = true;
   $('#deviceView').hidden = false;
   const model = data.model || {};
+  const experimental = !!(device.experimental || model.config === 'experimental');
   renderHero({
     model: model.name || device.model,
     connection: device.connection,
@@ -1293,8 +1369,11 @@ function renderGuideOnly() {
     identity: device.identity,
     note: device.note,
     family: model.family,
+    config: model.config || (experimental ? 'experimental' : 'guide'),
+    experimental,
     guide_only: true,
-  }, { guideOnly: true });
+  }, { guideOnly: true, experimental });
+  renderExperimentalBanner(experimental);
   $('#tabs').hidden = true;
   $('#errorBanner').hidden = true;
   for (const id of ['settings', 'live', 'guide', 'backup']) {
@@ -1681,6 +1760,7 @@ function renderAll() {
   if (!app.state) {
     $('#deviceView').hidden = true;
     $('#emptyState').hidden = !app.booted;
+    renderExperimentalBanner(false);
     renderApplyBar();
     return;
   }
@@ -1689,6 +1769,7 @@ function renderAll() {
   $('#tabs').hidden = false;
   $('#guideOnlyBanner').hidden = true;
   const info = app.state.info;
+  renderExperimentalBanner(!!(info.experimental || info.config === 'experimental'));
   renderHero({ ...info, demo: app.state.demo }, { capabilities: app.state.capabilities || [] });
   updateTabs();
   if (app.activeTab === 'backup' && !(app.state.capabilities || []).includes('backup')) app.activeTab = 'settings';

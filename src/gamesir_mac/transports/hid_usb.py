@@ -370,7 +370,7 @@ def linux_hidraw_find(pid_filter: dict[int, int], page: int = 0xFF7A) -> list[di
             continue
         if vid != VID or pid not in pid_filter:
             continue
-        if page == 0xFF7A and b"\x06\x7a\xff" not in desc:
+        if page and page.to_bytes(2, "little") not in desc:
             continue
         out.append(
             {
@@ -405,6 +405,25 @@ def find_nova2lite_usb() -> list[dict[str, Any]]:
             if d.get("usage_page") in (0, None) and d.get("interface_number") in (1, 2):
                 picked.setdefault(d["path_str"], d)
     return sorted(picked.values(), key=lambda x: x["path_str"])
+
+
+def find_register_usb(pids: set[int] | dict[int, str] | None = None) -> list[dict[str, Any]]:
+    """HID entries for GameSir's 0x0F register collection on usage page 0xFFF0."""
+    wanted = set(pids.keys()) if isinstance(pids, dict) else set(pids or [])
+    entries = [
+        d
+        for d in enumerate_hid(VID, 0)
+        if d.get("usage_page") == 0xFFF0
+        and (not wanted or int(d.get("product_id", 0)) in wanted)
+    ]
+    if not entries and Path("/sys/class/hidraw").exists():
+        filter_map = {pid: "" for pid in wanted} if wanted else {}
+        entries = [
+            d
+            for d in linux_hidraw_find(filter_map, page=0xFFF0)
+            if not wanted or int(d.get("product_id", 0)) in wanted
+        ]
+    return sorted(entries, key=lambda x: (int(x.get("product_id", 0)), x.get("path_str", "")))
 
 
 def find_supernova_dongle_usb() -> list[dict[str, Any]]:

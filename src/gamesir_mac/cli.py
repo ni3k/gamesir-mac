@@ -77,7 +77,10 @@ def _doctor() -> int:
     if not devices:
         print("  none found (use --demo to try simulated controllers, or --debug for logs)")
     for d in devices:
-        tag = "guide only" if d["guide_only"] else ("demo" if d["demo"] else "controllable")
+        if d["guide_only"]:
+            tag = "experimental" if d.get("experimental") else "guide only"
+        else:
+            tag = "demo" if d["demo"] else ("experimental" if d.get("experimental") else "controllable")
         bat = ""
         if d.get("battery") is not None:
             bat = f"  battery {d['battery']}%{' charging' if d.get('charging') else ''}"

@@ -194,6 +194,9 @@ class SuperNovaBleTests(unittest.TestCase):
         types = {f["path"]: f["type"] for f in grp["fields"]}
         self.assertEqual(types["light.color"], "hsv")
         self.assertEqual(types["light.effect"], "select")
+        effect_field = next(f for f in grp["fields"] if f["path"] == "light.effect")
+        radar = next(c for c in effect_field["choices"] if c["id"] == 5)
+        self.assertTrue(radar.get("disabled"))  # firmware 1.13 < 1.15
         state = s.apply({"light": {
             "color": {"h": 20, "s": 70, "v": 60},
             "effect": 1,

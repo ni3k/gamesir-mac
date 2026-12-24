@@ -1,0 +1,72 @@
+name: Experimental controller support
+description: Report a problem or share results for an experimental GameSir controller
+title: "[Experimental] <controller model / PID>: "
+labels:
+  - experimental
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing experimental controller support! Please include a debug log so the protocol and model mappings can be improved.
+
+        **How to capture a debug log**
+        1. Quit GameSir Mac, then start it with `gamesir-mac --debug --new`.
+        2. Reproduce the problem (connect the controller, open Test, try a vibration test, etc.).
+        3. Click **Debug log** in the app header (or **Download debug log** in the app) to download the `.log` file.
+        4. Attach the `.log` file to this issue.
+
+        The log is token-redacted, but please check it before posting. Do not share passwords or unrelated personal data.
+  - type: input
+    id: controller
+    attributes:
+      label: Controller model
+      placeholder: e.g. Cyclone 2, G7 Pro 8K, Nova Vision, T3XS, Nova Lite
+    validations:
+      required: true
+  - type: input
+    id: identity
+    attributes:
+      label: USB / Bluetooth identity
+      placeholder: e.g. 3537:100B (2.4 GHz dongle) or Wireless Controller
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - USB-C cable
+        - 2.4 GHz dongle
+        - Bluetooth
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Controller mode
+      options:
+        - PC / Xbox / XInput (green)
+        - Android mode
+        - DualShock 4 / PlayStation (blue)
+        - Switch / Pro Controller (red)
+        - Not sure
+  - type: textarea
+    id: what_works
+    attributes:
+      label: What works?
+      placeholder: e.g. Controller is detected, Test shows sticks/buttons, vibration test works...
+  - type: textarea
+    id: what_fails
+    attributes:
+      label: What is wrong or missing?
+      placeholder: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: checkboxes
+    id: log
+    attributes:
+      label: Debug log
+      options:
+        - label: I attached a debug log captured with `gamesir-mac --debug --new`.
+          required: true

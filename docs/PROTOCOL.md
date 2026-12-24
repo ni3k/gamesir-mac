@@ -223,7 +223,9 @@ GCM settings apply immediately (no separate save command) except profile switchi
 
 ---
 
-## 4. Other GameSir families (future work)
+## 4. Other GameSir families (experimental)
+
+All other known GameSir models are marked **experimental** in the app. Models using the shared **0x0F register protocol** are opened read-only over the `0xFFF0` vendor HID collection: firmware version (`0F 09` → `10 0A` UTF-16LE text), heartbeat (`0F F2 00`), live `0x12` state reports (sticks, buttons, D-pad, triggers, battery), and vibration test (`0F 20 66 55 L R`). Settings profile editing is deliberately not enabled until each model's profile map is verified on hardware. Other models (vendor-DLL / GIP / unknown) are listed with Test + connection help and a GitHub issue banner; users are asked to file an issue with a `--debug` log. Implementation: `protocols/register.py`, `transports/register_hid.py`, `devices/experimental.py`.
 
 Public interoperability research already documents the pieces needed to extend this app:
 

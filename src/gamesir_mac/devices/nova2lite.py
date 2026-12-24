@@ -403,6 +403,22 @@ class Nova2LiteSession(Session):
                 settings["general"] = {"auto_sleep": sleep}
         return settings
 
+    def _supernova_supports_radar(self) -> bool:
+        """T4nPro firmware < 1.15 only lists effects 1, 2, 3, 4, 255."""
+        fw = None
+        devinfo = getattr(self.transport, "device_info", None) or {}
+        fw = devinfo.get("firmware")
+        if not fw and self._basic is not None and len(self._basic.raw) >= 13:
+            r = self._basic.raw
+            fw = f"{r[12]}.{r[11]}"
+        parts = str(fw or "").split(".")
+        if len(parts) >= 2:
+            try:
+                return (int(parts[0]), int(parts[1])) >= (1, 15)
+            except ValueError:
+                pass
+        return True
+
     def schema(self) -> dict[str, Any]:
         groups: list[dict[str, Any]] = []
         groups.append({
@@ -452,20 +468,28 @@ class Nova2LiteSession(Session):
             ],
         })
         if self.supernova_ble:
+            radar_ok = self._supernova_supports_radar()
+            effect_choices = [
+                {"id": 1, "label": "Solid"},
+                {"id": 2, "label": "Breathe"},
+                {"id": 3, "label": "Flow"},
+                {"id": 4, "label": "Rainbow"},
+            ]
+            if radar_ok:
+                effect_choices.append({"id": 5, "label": "Radar"})
+            else:
+                effect_choices.append({
+                    "id": 5, "label": "Radar", "disabled": True,
+                    "note": "Radar requires firmware 1.15 or newer",
+                })
+            effect_choices.append({"id": 255, "label": "Off"})
             groups.append({
                 "id": "light",
                 "title": "Lighting",
                 "type": "lighting",
                 "fields": [
                     {"path": "light.color", "label": "Colour", "type": "hsv"},
-                    {"path": "light.effect", "label": "Effect", "type": "select", "choices": [
-                        {"id": 1, "label": "Solid"},
-                        {"id": 2, "label": "Breathe"},
-                        {"id": 3, "label": "Flow"},
-                        {"id": 4, "label": "Rainbow"},
-                        {"id": 5, "label": "Radar"},
-                        {"id": 255, "label": "Off"},
-                    ]},
+                    {"path": "light.effect", "label": "Effect", "type": "select", "choices": effect_choices},
                     {"path": "light.speed", "label": "Speed", "type": "range", "min": 0, "max": 100, "suffix": "%"},
                 ],
             })

@@ -16,7 +16,7 @@ The app runs a tiny local web server on `127.0.0.1`, opens a control panel in yo
 | **Nova 2 Lite** (T4N2) | USB-C (`3537:100F`) or 2.4 GHz dongle (`3537:1098`) | **Full settings** — 10 dead zones, feature toggles, 19-button multi-target remap, vibration, Home light, quick triggers, live input view, backup/restore/factory reset |
 | Nova 2 Lite | Bluetooth LE config channel (`GameSir-Nova 2 Lite_xxxx`, GCM 0x8650) | **Full wireless config** — dead zones, features, L4/R4 remap, vibration, lighting, quick triggers, profile slot, auto-sleep, battery, backup/restore |
 | Nova 2 Lite | USB/dongle green (Xbox) mode | Configuration works; for native macOS games switch to blue (DualShock 4) or red (Switch) mode, or run through Steam |
-| All other GameSir families | — | USB identity detection + per-model pairing/mode guide (button combos, Bluetooth names, macOS notes). Full editing for them is on the roadmap |
+| **All other GameSir families** (Cyclone 2, G7 Pro 8K/XBox, Tarantula Pro/CE, T3XS, Nova Vision, Nova Lite, K2 8K, Tegenaria Lite, G7 SE/HE) | USB / dongle / Bluetooth | **Experimental** — detected as real controller entries and marked **Experimental** in the app. The 0x0F register family (Cyclone 2, G7 Pro 8K, K2 8K, Tegenaria Lite, Tarantula CE) gets firmware info, live Test and a vibration test; other models get Test + connection guide. Settings editing is not enabled yet. Please [open a GitHub issue](https://github.com/ni3k/gamesir-mac/issues/new?template=experimental-controller.yml) with your debug log |
 
 **Demo mode** is opt-in: run `gamesir-mac --demo` to load simulated Super Nova and Nova 2 Lite controllers. When started normally, the app has no demo button or demo prompt and only touches real hardware.
 
@@ -66,9 +66,15 @@ A controller paired in Bluetooth **DualShock 4 / Switch Pro / Xbox** mode is a n
 - **Super Nova:** configure over the 2.4 GHz dongle or Bluetooth Android mode (`GameSir-Nova Pro`, hold Home + A, connect via **Pair over Bluetooth** — don't pair it in System Settings first). DS4/Switch modes are input-only for settings; **Test** reads them (and Android mode) through the browser Gamepad API. USB-C configuration depends on the wired vendor channel that macOS may or may not expose.
 - If a USB-connected controller still doesn't appear, run `gamesir-mac --debug` and share the log file.
 
-### Everything else
+### Experimental support for all other controllers
 
-Use the **Pairing guides** list in the sidebar for per-model button combinations (G7 Pro XBox hidden Bluetooth Xbox mode, Cyclone 2, Tarantula, Nova Lite, G7 SE, etc.) and macOS compatibility notes. Recognized GameSir USB devices show up under **Controllers** as “Guide only”.
+Every other known GameSir model is now listed under **Controllers** with an **Experimental** badge instead of being guide-only:
+
+- **0x0F register family** (Cyclone 2, G7 Pro 8K, K2 8K, Tegenaria Lite, Tarantula CE): opens the `0xFFF0` vendor HID collection, reads the firmware version, streams live input (Test tab), and supports a vibration test. Settings editing is intentionally read-only until each model's profile map is verified on hardware.
+- **Other models** (Nova Vision, Tarantula Pro, T3XS, Nova Lite, G7 Pro XBox, G7 SE/HE, unknown GameSir PIDs, Bluetooth gamepads): listed as experimental with the Test tab and per-model pairing/connection guide.
+- **Experimental banner**: every experimental device shows a warning banner with a **Report issue on GitHub** button. If something doesn't work, run `gamesir-mac --debug --new`, reproduce it, click **Debug log** to download the log, and attach it to the GitHub issue. The issue template asks for the model, PID, connection, what works and what fails.
+
+Use the **Pairing guides** list in the sidebar for per-model button combinations (G7 Pro XBox hidden Bluetooth Xbox mode, Cyclone 2, Tarantula, Nova Lite, G7 SE, etc.) and macOS compatibility notes.
 
 ## Using the app
 
@@ -77,6 +83,7 @@ Use the **Pairing guides** list in the sidebar for per-model button combinations
 - **Connect & modes** — step-by-step instructions for every connection type, tailored to your model, with a shortcut to macOS Bluetooth settings.
 - **Profiles & backup** — download/copy a full controller backup, restore from a file with rollback, restore factory defaults (Nova 2 Lite), save unlimited named local profiles, load them into the editor, apply with one click, export/import JSON.
 - **Hot-plug friendly** — the sidebar polls USB every few seconds and connects automatically when a supported controller appears. Bluetooth-connected DualShock/Switch/Xbox gamepads also appear in the sidebar, marked **Connected · Input only**, with model-specific guidance. Launching the app while it is already running just re-opens the existing panel.
+- **Experimental controllers** — marked with an **Experimental** badge and a GitHub issue banner. Register-family controllers expose firmware, live Test and vibration test; other models expose Test and connection help while their settings protocols are still being mapped.
 
 ### Safety rails
 
@@ -129,7 +136,7 @@ cd gamesir-mac
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-The suite has ~65 tests covering GCM framing, Super Nova capture-backed byte layouts (including GameSir Connect capture cases), read-back verification and rollback, backups, both simulators, the registry and the HTTP server/UI assets. No hardware is needed. The JavaScript is dependency-free; run `node --check src/gamesir_mac/web/app.js` for a syntax check.
+The suite has ~73 tests covering GCM framing, Super Nova capture-backed byte layouts (including GameSir Connect capture cases), read-back verification and rollback, backups, both simulators, the registry, experimental 0x0F register framing/state parsing and the HTTP server/UI assets. No hardware is needed. The JavaScript is dependency-free; run `node --check src/gamesir_mac/web/app.js` for a syntax check.
 
 To work on the UI without installing: `PYTHONPATH=src python3 -m gamesir_mac.cli --demo`.
 
@@ -139,10 +146,13 @@ Project layout:
 src/gamesir_mac/
   protocols/gcm.py         GCM framing + commands (Nova 2 Lite) and Super Nova framing helpers
   protocols/supernova.py   Super Nova (T4NPro) request/reply protocol + layouts
+  protocols/register.py    experimental 0x0F register protocol (Cyclone 2 family)
   transports/hid_usb.py    hidapi transports for both USB config channels
+  transports/register_hid.py experimental 0xFFF0 register transport
   transports/ble.py        bleak transport for Nova 2 Lite BLE GCM
   devices/supernova.py     verified read-modify-write session
   devices/nova2lite.py     GCM session (USB + BLE)
+  devices/experimental.py  experimental register session (info, live Test, vibration)
   simulator.py             in-memory controllers used by demo mode and tests
   registry.py              model/PID table and pairing guides
   manager.py               discovery, hot-plug, active session, Bluetooth
@@ -155,10 +165,10 @@ docs/SOURCES.md            prior art and attribution
 
 ## Known limitations
 
-- Configuration is implemented for **Super Nova** and **Nova 2 Lite**. Other families are recognized for connection guidance only.
+- Full settings are implemented for **Super Nova** and **Nova 2 Lite**. Other families have **experimental** support: register-family controllers expose firmware, live Test and vibration test; other models expose Test and connection help. Settings editing for them is not implemented yet — please file a GitHub issue with a debug log to help prioritise models.
 - No firmware updates (intentional).
 - Super Nova live input isn't exposed on the dongle's config channel; the Live tab explains this. Nova 2 Lite live input works over USB/dongle, not over the BLE config channel.
-- Super Nova Bluetooth lighting uses the single centre strip colour (the firmware ignores left/right colours and cycles colours itself in Flow/Rainbow effects, so the colour picker is hidden for those). Vibration/remap/dead zone writes use the verified layouts.
+- Super Nova Bluetooth lighting uses the single centre strip colour (the firmware ignores left/right colours and cycles colours itself in Flow/Rainbow effects, so the colour picker is hidden for those). Radar requires firmware 1.15+ and is disabled on older firmware. Vibration/remap/dead zone writes use the verified layouts.
 - macOS Bluetooth permissions are granted per host app (Terminal, iTerm, the .app launcher). If scanning fails, check **System Settings → Privacy & Security → Bluetooth**.
 - `hidapi` opens a HID collection exclusively on macOS. Close GameSir Connect (in a VM) or other tools while using the app.
 

@@ -33,7 +33,7 @@ class ModelInfo:
     name: str
     family: str
     protocol: str  # "supernova" | "gcm" | "register" | "gip" | "unknown"
-    config: str  # "full" | "guide"
+    config: str  # "full" | "experimental" | "guide"
     modes: tuple[Mode, ...] = ()
     bluetooth_names: tuple[str, ...] = ()
     bluetooth_pids: tuple[tuple[int, int], ...] = ()
@@ -224,7 +224,7 @@ MODELS: tuple[ModelInfo, ...] = (
         aliases=("T4N lite",),
         family="T4N lite",
         protocol="unknown",
-        config="guide",
+        config="experimental",
         bluetooth_names=("Pro Controller", "Wireless Controller", "Gamesir-Nova Lite"),
         notes=(
             "Different hardware and firmware from the Nova 2 Lite — do not "
@@ -249,7 +249,7 @@ MODELS: tuple[ModelInfo, ...] = (
                     "If macOS does not see it, try holding View + Menu for 2 seconds to switch input mode.",
                 ],
                 "names": ["GameSir Nova Lite"],
-                "mac_notes": "Configuration for the original Nova Lite has not been reverse engineered here yet; connection guidance only.",
+                "mac_notes": "Experimental support: Test controller and connection help are available. Settings for the original Nova Lite are not reverse engineered yet.",
             },
         ),
     ),
@@ -259,7 +259,7 @@ MODELS: tuple[ModelInfo, ...] = (
         aliases=("C2",),
         family="C2",
         protocol="register",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x101D, "wired", "Wired"),
             Mode(0x1053, "wired", "Wired (after firmware-library image)"),
@@ -270,10 +270,9 @@ MODELS: tuple[ModelInfo, ...] = (
         bluetooth_names=("Pro Controller", "Wireless Controller"),
         capabilities=("connection_help",),
         notes=(
-            "Configuration uses GameSir's 0x0F register protocol over the "
-            "vendor HID interface (wired/dongle). This app currently provides "
-            "connection guidance for the Cyclone 2; full editing is on the "
-            "roadmap.",
+            "Experimental support: detects the controller, reads firmware, "
+            "streams live input and tests vibration over the 0x0F register "
+            "protocol (wired/dongle). Full settings editing is still in progress.",
         ),
         guide=_guide(
             bluetooth={
@@ -304,7 +303,7 @@ MODELS: tuple[ModelInfo, ...] = (
         aliases=("G7 Pro CE", "G7Pro"),
         family="G7Pro",
         protocol="register",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x1032, "wired", "Wired"), Mode(0x1033, "dongle", "Dongle"),
             Mode(0x1034, "wired", "Wired"), Mode(0x1035, "dongle", "Dongle"),
@@ -344,7 +343,7 @@ MODELS: tuple[ModelInfo, ...] = (
         name="G7 Pro XBox",
         family="G7ProXBox",
         protocol="gip",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x10BA, "wired", "App mode (Xbox GIP)"),
             Mode(0x10BB, "dongle", "2.4 GHz dongle (Xbox GIP)"),
@@ -386,7 +385,7 @@ MODELS: tuple[ModelInfo, ...] = (
         aliases=("T3 Pro", "T3Pro"),
         family="T3Pro",
         protocol="unknown",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x1050, "wired", "Wired"),
             Mode(0x103E, "dongle", "2.4 GHz dongle (shared ID with Super Nova)"),
@@ -415,7 +414,7 @@ MODELS: tuple[ModelInfo, ...] = (
         aliases=("T3CE",),
         family="T3CE",
         protocol="register",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x090D, "wired", "Wired"),
             Mode(0x103D, "wired", "Wired (PC mode)"),
@@ -438,7 +437,7 @@ MODELS: tuple[ModelInfo, ...] = (
         name="T3XS",
         family="T3XS",
         protocol="unknown",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x105A, "wired", "Wired"),
             Mode(0x10BE, "dongle", "2.4 GHz dongle"),
@@ -459,7 +458,7 @@ MODELS: tuple[ModelInfo, ...] = (
         aliases=("N2S",),
         family="N2S",
         protocol="unknown",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x1141, "wired", "Wired"),
             Mode(0x10BD, "dongle", "2.4 GHz dongle"),
@@ -480,7 +479,7 @@ MODELS: tuple[ModelInfo, ...] = (
         name="K2 8K",
         family="K2",
         protocol="register",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x108E, "wired", "Wired"),
             Mode(0x109F, "dongle", "Dongle"),
@@ -502,7 +501,7 @@ MODELS: tuple[ModelInfo, ...] = (
         aliases=("T3Lite",),
         family="T3Lite",
         protocol="register",
-        config="guide",
+        config="experimental",
         modes=(Mode(0x1093, "wired", "Wired"),),
         capabilities=("connection_help",),
         guide=_guide(
@@ -519,7 +518,7 @@ MODELS: tuple[ModelInfo, ...] = (
         name="G7 SE / HE",
         family="G7SE",
         protocol="gip",
-        config="guide",
+        config="experimental",
         modes=(
             Mode(0x1010, "wired", "Wired (Xbox)"),
             Mode(0x1069, "wired", "Wired (GIP app mode)"),
