@@ -123,9 +123,11 @@ class Nova2LiteSession(Session):
         self.identity = identity
         self._basic: gcm.BasicInfo | None = None
         self._battery: gcm.Battery | None = None
+        self._slave_battery: int | None = None
         self._profiles: dict[str, int] | None = None
         self._stream_enabled = False
         self._stream_attempted = False
+        self._battery_at = 0.0
         self._last_live: dict[str, Any] | None = None
         self.display_name: str | None = None
 
@@ -154,8 +156,37 @@ class Nova2LiteSession(Session):
             req = gcm.host_info_query()
             reply = self._request(req)
             self._battery = gcm.host_info_parse(req, reply)
+            self._battery_at = time.monotonic()
         except Exception:
             self._battery = None
+        if self.ble:
+            # Same connect-time mode query the Android app sends.  Harmless if
+            # unsupported; some firmware updates battery state after it.
+            import logging
+
+            log = logging.getLogger("gamesir_mac.gcm")
+            try:
+                frame = gcm.seal(bytes([0x08, 0x02, 0x05, 0x00, 0x00]))
+                reply = self._request(frame)
+                log.debug("mode query reply: %s", bytes(reply).hex(" "))
+            except Exception:
+                pass
+            for sub in (2,):
+                try:
+                    frame = gcm.seal(bytes([0x24, sub, 4, 0]))
+                    reply = self._request(frame)
+                    log.debug("host info subtype %d reply: %s", sub, bytes(reply).hex(" "))
+                    if len(reply) >= 7 and reply[3] == 1 and 0 < reply[6] <= 100:
+                        self._slave_battery = int(reply[6])
+                except Exception:
+                    pass
+            try:
+                req = gcm.host_info_query()
+                reply = self._request(req)
+                self._battery = gcm.host_info_parse(req, reply)
+                log.debug("host info refresh reply: %s", bytes(reply).hex(" "))
+            except Exception:
+                pass
 
     def close(self) -> None:
         if not self.ble:
@@ -169,8 +200,25 @@ class Nova2LiteSession(Session):
         except Exception:
             pass
 
+    def _refresh_battery(self) -> None:
+        now = time.monotonic()
+        if now - self._battery_at < 5.0:
+            return
+        self._battery_at = now
+        try:
+            import logging
+
+            req = gcm.host_info_query()
+            reply = self._request(req)
+            self._battery = gcm.host_info_parse(req, reply)
+            logging.getLogger("gamesir_mac.gcm").debug("host info poll reply: %s -> %s", bytes(reply).hex(" "), self._battery.raw)
+        except Exception:
+            pass
+
     def info(self) -> dict[str, Any]:
         self._open_info()
+        if self.ble:
+            self._refresh_battery()
         b = self._basic
         model = registry.MODEL_BY_ID["nova2lite"]
         battery = None
@@ -189,7 +237,9 @@ class Nova2LiteSession(Session):
             if not self.supernova_ble:
                 caps += ["profiles"]
         if self.ble and battery == 0:
-            battery = None
+            battery = self._slave_battery
+            if battery is None:
+                battery = None
         fw = b.firmware_version if b else None
         hw = b.hardware_version if b else None
         radio = b.radio_version if b else None
@@ -268,12 +318,9 @@ class Nova2LiteSession(Session):
             req = gcm.light_v2_strip_query()
             reply = self._request(req)
             parsed = gcm.light_v2_strip_parse(reply)
-            def hsv(t):
-                return {"h": t[0], "s": t[1], "v": t[2]}
+            t = parsed["center"]
             return {
-                "left": hsv(parsed["left"]),
-                "center": hsv(parsed["center"]),
-                "right": hsv(parsed["right"]),
+                "color": {"h": t[0], "s": t[1], "v": t[2]},
                 "effect": parsed["effect"],
                 "speed": parsed["speed"],
             }
@@ -407,12 +454,10 @@ class Nova2LiteSession(Session):
         if self.supernova_ble:
             groups.append({
                 "id": "light",
-                "title": "Light strips",
-                "type": "fields",
+                "title": "Lighting",
+                "type": "lighting",
                 "fields": [
-                    {"path": "light.left", "label": "Left strip", "type": "hsv"},
-                    {"path": "light.center", "label": "Center strip", "type": "hsv"},
-                    {"path": "light.right", "label": "Right strip", "type": "hsv"},
+                    {"path": "light.color", "label": "Colour", "type": "hsv"},
                     {"path": "light.effect", "label": "Effect", "type": "select", "choices": [
                         {"id": 1, "label": "Solid"},
                         {"id": 2, "label": "Breathe"},
@@ -581,23 +626,17 @@ class Nova2LiteSession(Session):
                     if not (0 <= h <= 255 and 0 <= s <= 100 and 0 <= v <= 100):
                         raise DeviceError("light colour out of range")
                     return (h, s, v)
-                left = hsv_tuple(pl.get("left"), cur_light["left"])
-                center = hsv_tuple(pl.get("center"), cur_light["center"])
-                right = hsv_tuple(pl.get("right"), cur_light["right"])
+                color = hsv_tuple(pl.get("color"), cur_light["color"])
                 effect = int(pl.get("effect", cur_light["effect"]))
                 speed = int(pl.get("speed", cur_light["speed"]))
-                cur_t = (
-                    (cur_light["left"]["h"], cur_light["left"]["s"], cur_light["left"]["v"]),
-                    (cur_light["center"]["h"], cur_light["center"]["s"], cur_light["center"]["v"]),
-                    (cur_light["right"]["h"], cur_light["right"]["s"], cur_light["right"]["v"]),
-                    int(cur_light["effect"]),
-                    int(cur_light["speed"]),
-                )
-                new_t = (left, center, right, effect, speed)
+                old_color = (cur_light["color"]["h"], cur_light["color"]["s"], cur_light["color"]["v"])
+                cur_t = (old_color, int(cur_light["effect"]), int(cur_light["speed"]))
+                new_t = (color, effect, speed)
                 if new_t != cur_t:
+                    zero = (0, 0, 0)
                     try:
-                        writes.append(("light", gcm.light_v2_strip_set(left, center, right, effect, speed)))
-                        rollback.append(("light", gcm.light_v2_strip_set(*cur_t)))
+                        writes.append(("light", gcm.light_v2_strip_set(zero, color, zero, effect, speed)))
+                        rollback.append(("light", gcm.light_v2_strip_set(zero, old_color, zero, int(cur_light["effect"]), int(cur_light["speed"]))))
                     except ValueError as exc:
                         raise DeviceError(str(exc)) from exc
             else:

@@ -342,6 +342,67 @@ input[type="text"]:focus, select:focus, input[type="number"]:focus { border-colo
 .apply-bar .muted { margin-left: 8px; font-size: 12px; }
 .apply-actions { display: flex; gap: 8px; }
 
+
+/* ---------- lighting editor ---------- */
+.light-preview {
+  position: relative; height: 128px; border-radius: 16px; overflow: hidden;
+  border: 1px solid var(--line-strong);
+  background: radial-gradient(120% 120% at 50% 0%, rgba(148, 163, 184, 0.12), rgba(7, 11, 18, 0.75));
+  display: grid; place-items: center; margin-bottom: 14px;
+}
+.light-preview.off { filter: grayscale(1); opacity: .55; }
+.light-preview .glow {
+  width: 62%; height: 54%; border-radius: 999px; filter: blur(26px); opacity: .9;
+  background: var(--light-color, #22d3ee); transition: background .2s;
+}
+.light-preview .strip {
+  position: absolute; left: 12%; right: 12%; bottom: 20px; height: 10px; border-radius: 99px;
+  background: var(--light-color, #22d3ee);
+  box-shadow: 0 0 26px 7px var(--light-color, #22d3ee);
+  transition: background .2s, box-shadow .2s;
+}
+.light-preview .preview-chip {
+  position: absolute; top: 10px; left: 12px; font-size: 11px; font-weight: 650;
+  padding: 3px 9px; border-radius: 999px; background: rgba(7, 11, 18, 0.6); border: 1px solid var(--line);
+  color: #e2e8f0;
+}
+.light-preview.flow .strip, .light-preview.streamer .strip { animation: lightFlow 2.4s linear infinite; }
+.light-preview.breathe .strip { animation: lightBreathe 2.2s ease-in-out infinite; }
+.light-preview.rainbow .strip, .light-preview.rainbow .glow {
+  background: linear-gradient(90deg, #ff4d4d, #ffb347, #f9f871, #4ade80, #22d3ee, #818cf8, #f472b6, #ff4d4d);
+  background-size: 200% 100%;
+  box-shadow: 0 0 26px 7px rgba(129, 140, 248, 0.55);
+  animation: lightRainbow 3s linear infinite;
+}
+@keyframes lightFlow { 0% { filter: brightness(.75); transform: scaleX(.86); } 50% { filter: brightness(1.25); transform: scaleX(1); } 100% { filter: brightness(.75); transform: scaleX(.86); } }
+@keyframes lightBreathe { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+@keyframes lightRainbow { to { background-position: 200% 0; } }
+.lighting-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.lighting-sub { border: 1px solid var(--line); background: rgba(148, 163, 184, 0.045); border-radius: 12px; padding: 11px 12px; }
+.lighting-sub .sub-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+.lighting-sub .field-value { font-family: var(--mono); color: #a5f3fc; font-size: 12px; }
+.color-row { display: flex; align-items: center; gap: 12px; }
+.color-row input[type="color"] { width: 54px; height: 40px; padding: 2px; border-radius: 10px; border: 1px solid var(--line-strong); background: transparent; cursor: pointer; }
+.effect-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.effect-chip {
+  border: 1px solid var(--line-strong); background: rgba(148, 163, 184, 0.06); color: #cbd5e1;
+  padding: 6px 11px; border-radius: 999px; font-size: 12.5px; cursor: pointer; font-weight: 560;
+}
+.effect-chip:hover { background: rgba(148, 163, 184, 0.14); }
+.effect-chip.active { background: linear-gradient(135deg, #22d3ee, #34d399); color: #052e24; border-color: transparent; font-weight: 700; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.preset {
+  display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px 6px 7px; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: rgba(148, 163, 184, 0.06); color: #dbeafe;
+  cursor: pointer; font-size: 12.5px; font-weight: 560;
+}
+.preset:hover { background: rgba(148, 163, 184, 0.15); border-color: rgba(148, 163, 184, 0.45); }
+.preset .swatch { width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 0 8px currentColor; border: 1px solid rgba(255,255,255,.25); }
+.preset.off .swatch { background: #1e293b; color: transparent; }
+.lighting-slider-row { display: flex; align-items: center; gap: 9px; margin-top: 8px; }
+.lighting-slider-row span { font-size: 11.5px; color: var(--muted); width: 68px; flex: 0 0 auto; }
+.lighting-slider-row b { font: 12px var(--mono); color: #a5f3fc; width: 34px; text-align: right; }
+
 /* ---------- live input ---------- */
 .live-root { display: block; }
 .test-wrap { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(210px, 300px); gap: 22px; align-items: center; }

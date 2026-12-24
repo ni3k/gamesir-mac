@@ -114,9 +114,7 @@ class SimGcmTransport:
         self.supernova = supernova
         self.device_info: dict[str, str] = {}
         self.strip = {
-            "left": (0, 0, 0),
             "center": (170, 100, 50),
-            "right": (0, 0, 0),
             "effect": 3,
             "speed": 50,
         }
@@ -210,14 +208,13 @@ class SimGcmTransport:
         if cmd == gcm.CMD_LIGHTING and len(frame) > 1 and frame[1] == gcm.LIGHT_V2_STRIP_SUBTYPE:
             if frame[3] == 1 and len(frame) >= 15:
                 self.strip = {
-                    "left": (frame[4], frame[5], frame[6]),
                     "center": (frame[7], frame[8], frame[9]),
-                    "right": (frame[10], frame[11], frame[12]),
                     "effect": frame[13],
                     "speed": frame[14],
                 }
             st = self.strip
-            body = [0x05, 0x04, 16, frame[3], *st["left"], *st["center"], *st["right"], st["effect"], st["speed"]]
+            zero = (0, 0, 0)
+            body = [0x05, 0x04, 16, frame[3], *zero, *st["center"], *zero, st["effect"], st["speed"]]
             return self._reply(body)
         if cmd == gcm.CMD_LIGHTING and len(frame) > 1 and frame[1] == gcm.CMD_LIGHTING_BUTTON:
             action = frame[3]

@@ -19,6 +19,8 @@ class FakeService(SimpleNamespace):
 
 
 class FakeClient:
+    is_connected = True
+
     def __init__(self, chars, write_failures=None, notify_reply=None):
         self.services = [FakeService(uuid="00008650-0000-1000-8000-00805f9b34fb", characteristics=chars)]
         self.write_failures = dict(write_failures or {})

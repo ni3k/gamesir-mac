@@ -19,6 +19,7 @@ from .protocols import supernova as sn
 from .simulator import make_demo_sessions
 from .transports import ble, hid_usb
 from .transports.ds4_hid import Ds4InputMonitor
+from .transports.gamesir_hid import GameSirHidMonitor
 
 log = logging.getLogger("gamesir_mac.manager")
 
@@ -36,6 +37,7 @@ class Manager:
         self._scan_interval = 1.5
         self._hid_available: bool | None = None
         self._ds4_monitor: Ds4InputMonitor | None = None
+        self._gamesir_hid_monitor: GameSirHidMonitor | None = None
         self._ble_names: dict[str, str] = {}
         self._ble_known: dict[str, str] = self._load_known_ble()
 
@@ -307,8 +309,36 @@ class Manager:
 
     # -- devices list ------------------------------------------------------
 
+    def _drop_dead_manual_sessions(self) -> None:
+        for sid in list(self._manual):
+            if not sid.startswith("nova2lite:ble:"):
+                continue
+            sess = self._sessions.get(sid)
+            tr = getattr(sess, "transport", None) if sess is not None else None
+            if tr is None or not hasattr(tr, "is_connected"):
+                continue
+            try:
+                alive = tr.is_connected()
+            except Exception:
+                alive = False
+            if alive:
+                continue
+            log.warning("Bluetooth session %s disconnected; removing it", sid)
+            try:
+                sess.close()
+            except Exception:
+                pass
+            self._sessions.pop(sid, None)
+            self._manual.discard(sid)
+            if self._active_id == sid:
+                self._active_id = None
+                self._pick_active()
+            if self._gamesir_hid_monitor is not None:
+                self._gamesir_hid_monitor.close()
+
     def list_devices(self, force: bool = False) -> list[dict[str, Any]]:
         with self._lock:
+            self._drop_dead_manual_sessions()
             if not self._demo:
                 self._maybe_scan(force=force)
             items: list[dict[str, Any]] = []
@@ -499,18 +529,34 @@ class Manager:
                         }
             if self._demo:
                 return {"available": False, "error": "Demo controller has no live input on this connection"}
-        mon = self._ds4()
-        data = mon.poll()
-        if data is not None:
-            return {
-                "available": True,
-                "source": "ds4",
-                "name": mon.name or "DualShock 4 compatible controller",
-                "state": data,
-            }
+        if self._gamesir_hid_monitor is None:
+            self._gamesir_hid_monitor = GameSirHidMonitor()
+        if self._ds4_monitor is None:
+            self._ds4_monitor = Ds4InputMonitor()
+        active_ble = bool(self._active_id and str(self._active_id).startswith("nova2lite:ble:"))
+        order = (
+            [self._gamesir_hid_monitor, self._ds4_monitor]
+            if (active_ble or prefer_ds4)
+            else [self._ds4_monitor, self._gamesir_hid_monitor]
+        )
+        # If the active BLE session is in DS4 mode there is no GameSir HID
+        # collection; the first monitor simply errors quickly and we try next.
+        errors: list[str] = []
+        for mon in order:
+            data = mon.poll()
+            if data is not None:
+                source = "gamesir-hid" if mon is self._gamesir_hid_monitor else "ds4"
+                return {
+                    "available": True,
+                    "source": source,
+                    "name": mon.name or ("GameSir controller" if source == "gamesir-hid" else "DualShock 4 compatible controller"),
+                    "state": data,
+                }
+            if getattr(mon, "error", None):
+                errors.append(str(mon.error))
         return {
             "available": False,
-            "error": mon.error or "No live controller input available on this connection",
+            "error": errors[-1] if errors else "No live controller input available on this connection",
         }
 
     def backup(self) -> dict[str, Any]:

@@ -380,6 +380,11 @@ function renderHero(info, opts = {}) {
         el('div', { class: 'stat-label', text: 'Battery' }),
         el('div', { class: 'stat-value', text: 'Charging ⚡' }),
       ));
+    } else {
+      stats.append(el('div', { class: 'stat', title: 'Not reported over this connection' },
+        el('div', { class: 'stat-label', text: 'Battery' }),
+        el('div', { class: 'stat-value', text: '—' }),
+      ));
     }
     if (info.firmware) {
       stats.append(el('div', { class: 'stat' },
@@ -614,14 +619,21 @@ function renderRemapGroup(group) {
     } else {
       const sel = el('select', { 'aria-label': `What ${source.label} does` });
       const targets = group.targets || [];
+      const curSingle = Array.isArray(cur) ? (cur.length === 1 ? cur[0] : 'Default') : cur;
+      const hasDefault = targets.some((t) => String(t.id) === 'Default');
+      if (!hasDefault) {
+        const opt = el('option', { value: 'Default', text: 'Default' });
+        if (curSingle === 'Default' || curSingle === undefined || curSingle === null) opt.selected = true;
+        sel.append(opt);
+      }
       let has = false;
       for (const t of targets) {
         const opt = el('option', { value: t.id, text: t.label });
-        if (String(t.id) === String(cur)) { opt.selected = true; has = true; }
+        if (String(t.id) === String(curSingle)) { opt.selected = true; has = true; }
         sel.append(opt);
       }
-      if (!has && cur !== undefined) {
-        const opt = el('option', { value: String(cur), text: String(cur) });
+      if (!has && curSingle !== undefined && curSingle !== 'Default') {
+        const opt = el('option', { value: String(curSingle), text: String(curSingle) });
         opt.selected = true; sel.append(opt);
       }
       sel.addEventListener('change', () => {
@@ -690,6 +702,128 @@ function renderProfileGroup(group) {
   return card;
 }
 
+const LIGHTING_PRESETS = [
+  { name: 'Solid red', color: { h: 0, s: 100, v: 100 }, effect: 1, speed: 50 },
+  { name: 'Ice', color: { h: 145, s: 75, v: 100 }, effect: 1, speed: 50 },
+  { name: 'Sunset', color: { h: 18, s: 95, v: 100 }, effect: 2, speed: 45 },
+  { name: 'Forest', color: { h: 75, s: 90, v: 85 }, effect: 3, speed: 55 },
+  { name: 'Violet', color: { h: 190, s: 85, v: 100 }, effect: 2, speed: 40 },
+  { name: 'Rainbow', color: { h: 0, s: 100, v: 100 }, effect: 4, speed: 60 },
+  { name: 'Off', color: { h: 0, s: 0, v: 0 }, effect: 255, speed: 50 },
+];
+const LIGHTING_EFFECT_CLASS = { 2: 'breathe', 3: 'flow', 4: 'rainbow', 255: 'off' };
+
+function renderLightingGroup(group) {
+  const light = app.draft.light || {};
+  const color = light.color || { h: 0, s: 0, v: 100 };
+  const effect = Number(light.effect ?? 1);
+  const speed = Number(light.speed ?? 50);
+  const rgb = hsvToRgb(color.h, color.s, color.v);
+  const hex = rgbToHex(rgb);
+  const effectName = ((group.fields || []).find((f) => f.path === 'light.effect')?.choices || []).find((c) => Number(c.id) === effect)?.label || String(effect);
+
+  const card = el('div', { class: 'card settings-group lighting-card' });
+  card.append(el('div', { class: 'card-head' }, el('div', {}, el('h3', { text: group.title || 'Lighting' }))));
+
+  const preview = el('div', { class: `light-preview ${LIGHTING_EFFECT_CLASS[effect] || ''}` });
+  preview.style.setProperty('--light-color', hex);
+  preview.append(
+    el('span', { class: 'preview-chip', text: `${effectName} · ${speed}%` }),
+    el('div', { class: 'glow' }),
+    el('div', { class: 'strip' }),
+  );
+  card.append(preview);
+
+  const presetRow = el('div', { class: 'preset-row' });
+  for (const p of LIGHTING_PRESETS) {
+    const phex = rgbToHex(hsvToRgb(p.color.h, p.color.s, p.color.v));
+    const sw = el('span', { class: 'swatch' });
+    if (p.effect !== 255) sw.style.background = phex;
+    const btn = el('button', { class: `preset ${p.effect === 255 ? 'off' : ''}`, type: 'button' }, sw, el('span', { text: p.name }));
+    btn.addEventListener('click', () => {
+      app.draft.light = { color: { ...p.color }, effect: p.effect, speed: p.speed };
+      markDirty();
+      renderSettings();
+    });
+    presetRow.append(btn);
+  }
+  card.append(presetRow);
+
+  const controls = el('div', { class: 'lighting-controls' });
+
+  // Colour picker
+  const colorSub = el('div', { class: 'lighting-sub' });
+  colorSub.append(el('div', { class: 'sub-title' }, el('span', { text: 'Colour' }), el('span', { class: 'field-value', text: hex })));
+  const picker = el('input', { type: 'color', value: hex, 'aria-label': 'Light colour' });
+  const colorRow = el('div', { class: 'color-row' }, picker);
+  colorSub.append(colorRow);
+  const updatePreview = () => {
+    const c = app.draft.light.color;
+    const h = rgbToHex(hsvToRgb(c.h, c.s, c.v));
+    preview.style.setProperty('--light-color', h);
+    colorSub.querySelector('.field-value').textContent = h;
+    picker.value = h;
+  };
+  picker.addEventListener('input', () => {
+    const c = rgbToHsv(...hexToRgb(picker.value));
+    app.draft.light.color = c;
+    markDirty();
+    updatePreview();
+    syncSliders();
+  });
+  // Saturation / value sliders
+  const satLabel = el('b', { text: `${color.s}%` });
+  const sat = el('input', { type: 'range', min: 0, max: 100, step: 1, value: color.s });
+  const valLabel = el('b', { text: `${color.v}%` });
+  const val = el('input', { type: 'range', min: 0, max: 100, step: 1, value: color.v });
+  function syncSliders() {
+    const c = app.draft.light.color;
+    sat.value = c.s; val.value = c.v; satLabel.textContent = `${c.s}%`; valLabel.textContent = `${c.v}%`;
+    const h2 = rgbToHex(hsvToRgb(c.h, c.s, c.v));
+    colorSub.querySelector('.field-value').textContent = h2;
+    picker.value = h2; preview.style.setProperty('--light-color', h2);
+  }
+  sat.addEventListener('input', () => { app.draft.light.color.s = Number(sat.value); satLabel.textContent = `${sat.value}%`; markDirty(); syncSliders(); });
+  val.addEventListener('input', () => { app.draft.light.color.v = Number(val.value); valLabel.textContent = `${val.value}%`; markDirty(); syncSliders(); });
+  colorSub.append(
+    el('div', { class: 'lighting-slider-row' }, el('span', { text: 'Saturation' }), sat, satLabel),
+    el('div', { class: 'lighting-slider-row' }, el('span', { text: 'Brightness' }), val, valLabel),
+  );
+  controls.append(colorSub);
+
+  // Effect chips
+  const effectSub = el('div', { class: 'lighting-sub' });
+  effectSub.append(el('div', { class: 'sub-title' }, el('span', { text: 'Effect' })));
+  const chips = el('div', { class: 'effect-chips' });
+  for (const ch of (group.fields || []).find((f) => f.path === 'light.effect')?.choices || []) {
+    const b = el('button', { class: `effect-chip ${Number(ch.id) === effect ? 'active' : ''}`, type: 'button', text: ch.label });
+    b.addEventListener('click', () => {
+      app.draft.light.effect = Number(ch.id);
+      markDirty(); renderSettings();
+    });
+    chips.append(b);
+  }
+  effectSub.append(chips);
+  controls.append(effectSub);
+
+  // Speed slider
+  const speedSub = el('div', { class: 'lighting-sub' });
+  const speedLabel = el('b', { text: `${speed}%` });
+  const speedInput = el('input', { type: 'range', min: 0, max: 100, step: 1, value: speed });
+  speedInput.addEventListener('input', () => {
+    app.draft.light.speed = Number(speedInput.value);
+    speedLabel.textContent = `${speedInput.value}%`;
+    preview.querySelector('.preview-chip').textContent = `${effectName} · ${speedInput.value}%`;
+    markDirty();
+  });
+  speedSub.append(el('div', { class: 'sub-title' }, el('span', { text: 'Speed' }), speedLabel));
+  speedSub.append(el('div', { class: 'lighting-slider-row' }, speedInput));
+  controls.append(speedSub);
+
+  card.append(controls);
+  return card;
+}
+
 function renderSettings() {
   const root = $('#settingsRoot');
   root.innerHTML = '';
@@ -700,6 +834,7 @@ function renderSettings() {
     else if (group.type === 'vibration') node = renderVibrationGroup(group);
     else if (group.type === 'remap') node = renderRemapGroup(group);
     else if (group.type === 'colors') node = renderColorsGroup(group);
+    else if (group.type === 'lighting') node = renderLightingGroup(group);
     else if (group.type === 'profile') node = renderProfileGroup(group);
     if (node) root.append(node);
   }

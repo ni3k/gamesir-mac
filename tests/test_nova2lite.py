@@ -185,27 +185,22 @@ class SuperNovaBleTests(unittest.TestCase):
         s, t = self._session()
         state = s.state()
         light = state["settings"]["light"]
-        self.assertEqual(light["left"], {"h": 0, "s": 0, "v": 0})
-        self.assertEqual(light["center"], {"h": 170, "s": 100, "v": 50})
+        self.assertEqual(light["color"], {"h": 170, "s": 100, "v": 50})
         self.assertEqual(light["effect"], 3)
         self.assertEqual(light["speed"], 50)
         self.assertNotIn("profiles", state["settings"])
-        # Group uses HSV fields + effect/speed rather than a single Home RGB.
         grp = next(g for g in state["schema"]["groups"] if g["id"] == "light")
+        self.assertEqual(grp["type"], "lighting")
         types = {f["path"]: f["type"] for f in grp["fields"]}
-        self.assertEqual(types["light.center"], "hsv")
+        self.assertEqual(types["light.color"], "hsv")
         self.assertEqual(types["light.effect"], "select")
         state = s.apply({"light": {
-            "left": {"h": 10, "s": 80, "v": 90},
-            "center": {"h": 20, "s": 70, "v": 60},
-            "right": {"h": 30, "s": 50, "v": 40},
+            "color": {"h": 20, "s": 70, "v": 60},
             "effect": 1,
             "speed": 25,
         }})
         light = state["settings"]["light"]
-        self.assertEqual(light["left"], {"h": 10, "s": 80, "v": 90})
-        self.assertEqual(light["center"], {"h": 20, "s": 70, "v": 60})
-        self.assertEqual(light["right"], {"h": 30, "s": 50, "v": 40})
+        self.assertEqual(light["color"], {"h": 20, "s": 70, "v": 60})
         self.assertEqual(light["effect"], 1)
         self.assertEqual(light["speed"], 25)
         self.assertEqual(t.strip["center"], (20, 70, 60))

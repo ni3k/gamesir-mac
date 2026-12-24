@@ -112,6 +112,12 @@ class BleGcmTransport:
         self._state_log_count = 0
         self.device_info: dict[str, str] = {}
 
+    def is_connected(self) -> bool:
+        try:
+            return bool(self._client is not None and self._client.is_connected)
+        except Exception:
+            return False
+
     def _run(self, coro: Any, timeout: float = 20.0) -> Any:
         fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
         return fut.result(timeout=timeout)
@@ -231,6 +237,8 @@ class BleGcmTransport:
         await self._discover_gatt()
 
     async def _write_payload(self, payload: bytes) -> str:
+        if not self.is_connected():
+            raise BleError("Bluetooth connection lost — reconnect with Connect settings / Pair over Bluetooth.")
         if not self._write_candidates:
             # No properties found: retain the historical default.
             await self._client.write_gatt_char(COMMAND_UUID, payload, response=True)
@@ -261,6 +269,8 @@ class BleGcmTransport:
             except Exception as exc:
                 errors.append(f"{_short_uuid(uuid)}/{'response' if use_response else 'no-response'}: {exc}")
                 log.debug("BLE write attempt failed (%s)", errors[-1])
+                if not self.is_connected() or "Service Discovery has not been performed" in str(exc):
+                    break
         log.warning("BLE write failed on all writable characteristics: %s", "; ".join(errors))
         raise BleError("BLE write failed: " + "; ".join(errors))
 
@@ -330,6 +340,10 @@ class BleGcmTransport:
                         last_read_exc = None
                     except Exception as exc:
                         last_read_exc = exc
+                        msg = str(exc)
+                        if "Service Discovery has not been performed" in msg or "not connected" in msg.lower():
+                            log.warning("BLE connection appears to have dropped: %s", msg)
+                            raise BleError("Bluetooth connection lost — reconnect with Connect settings / Pair over Bluetooth.") from exc
                         continue
                     if candidate:
                         log.debug("<- ble read %s %s", _short_uuid(ruuid), debuglog.frame_hex(candidate))
