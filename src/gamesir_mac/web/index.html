@@ -24,7 +24,6 @@
         </div>
         <div>
           <h1>GameSir Mac</h1>
-          <p class="tagline">Connect, configure and play — without Windows</p>
         </div>
       </div>
       <div class="top-actions">
@@ -47,19 +46,13 @@
             <span id="deviceCount" class="count">0</span>
           </div>
           <div id="deviceList" class="device-list"></div>
-          <p id="emptyHint" class="hint">
-            Plug in a GameSir receiver/cable, or use <strong>Pair over Bluetooth</strong> for the Nova 2 Lite config channel.
-            <span id="emptyDemoHint" hidden>No controller? Press <strong>Demo</strong> to explore the full app.</span>
-          </p>
+          <p id="emptyHint" class="hint">Plug in a receiver or cable, or pair over Bluetooth.</p>
         </section>
 
-        <section class="model-section">
-          <div class="section-head">
-            <h2>Pairing guides</h2>
-          </div>
-          <p class="hint">Button combos and macOS mode notes for every GameSir family.</p>
+        <details class="model-section">
+          <summary>Pairing guides</summary>
           <div id="modelList" class="model-list"></div>
-        </section>
+        </details>
 
         <section id="warningsBox" class="warnings" hidden>
           <h2>Notes</h2>
@@ -85,18 +78,12 @@
               <defs><linearGradient id="g1" x1="0" y1="0" x2="220" y2="120" gradientUnits="userSpaceOnUse"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#34d399"/></linearGradient></defs>
             </svg>
           </div>
-          <h2>No controller connected yet</h2>
-          <p>
-            <strong>Super Nova:</strong> set the switch to 2.4 GHz, plug the receiver into the Mac, and turn the pad on —
-            all settings work over the receiver. For native macOS games, use Bluetooth DS4/Switch mode.
-          </p>
-          <p>
-            <strong>Nova 2 Lite:</strong> plug in USB-C and hold <kbd>View</kbd> + <kbd>Menu</kbd> for 2 seconds until the Home
-            light is green. Or pair <em>GameSir-Nova 2 Lite_xxxx</em> over Bluetooth with “Pair over Bluetooth”.
-          </p>
+          <h2>No controller found</h2>
+          <p class="muted">Plug in USB-C or the 2.4 GHz receiver, or pair over Bluetooth.</p>
           <div class="empty-actions">
-            <button class="btn btn-primary" id="emptyDemoBtn" hidden>Explore with demo controllers</button>
-            <button class="btn btn-ghost" id="emptyGuideBtn">Open pairing guides</button>
+            <button class="btn btn-primary" id="emptyPairBtn">Pair over Bluetooth</button>
+            <button class="btn btn-ghost" id="emptyGuideBtn">Pairing guides</button>
+            <button class="btn btn-ghost" id="emptyDemoBtn" hidden>Demo</button>
           </div>
         </div>
 
@@ -119,9 +106,9 @@
 
           <nav class="tabs" id="tabs">
             <button class="tab" data-tab="settings">Settings</button>
-            <button class="tab" data-tab="live">Live input</button>
-            <button class="tab" data-tab="guide">Connect &amp; modes</button>
-            <button class="tab" data-tab="backup">Profiles &amp; backup</button>
+            <button class="tab" data-tab="live">Test</button>
+            <button class="tab" data-tab="guide">Connect</button>
+            <button class="tab" data-tab="backup">Backup</button>
           </nav>
 
           <div id="guideOnlyBanner" class="banner banner-info" hidden></div>
@@ -141,10 +128,7 @@
           <section id="tab-live" class="tab-panel" hidden>
             <div class="card live-card">
               <div class="card-head">
-                <div>
-                  <h3>Live input</h3>
-                  <p class="muted" id="liveNote">Real-time state straight from the configuration channel.</p>
-                </div>
+                <h3>Test controller</h3>
                 <span id="liveFirmware" class="badge"></span>
               </div>
               <div id="liveRoot" class="live-root"></div>

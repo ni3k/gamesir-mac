@@ -127,6 +127,7 @@ class Nova2LiteSession(Session):
         self._stream_enabled = False
         self._stream_attempted = False
         self._last_live: dict[str, Any] | None = None
+        self.display_name: str | None = None
 
     # -- low level ---------------------------------------------------------
 
@@ -183,10 +184,13 @@ class Nova2LiteSession(Session):
             caps += ["profiles", "auto_sleep", "bluetooth_config"]
         else:
             caps += ["live_input"]
+        model_label = model.name
+        if self.display_name and self.display_name != model.name:
+            model_label = f"{self.display_name} (GCM)"
         return {
             "id": f"nova2lite:{self.kind}:{self.identity}",
             "model_id": "nova2lite",
-            "model": model.name,
+            "model": model_label,
             "family": model.family,
             "connection": self.connection,
             "transport": self.transport_name,
@@ -323,10 +327,7 @@ class Nova2LiteSession(Session):
             "id": "deadzones",
             "title": "Dead zones",
             "type": "fields",
-            "note": (
-                "Outer dead zone above 25% overflows on firmware 8201 — keep it at or below 25%. "
-                "Anti-dead zone is stored on all connections but firmware 8201 only applies it over Bluetooth."
-            ),
+            "note": "Outer max 25% on firmware 8201.",
             "fields": [
                 {
                     "path": path,
@@ -348,7 +349,7 @@ class Nova2LiteSession(Session):
             }
             if not self.ble and feature in USB_READONLY_FEATURES:
                 field["disabled"] = True
-                field["hint"] = "This toggle is ignored over USB/dongle on firmware 8201; change it over Bluetooth."
+                field["hint"] = "USB: read-only — change over Bluetooth"
             feature_fields.append(field)
         groups.append({
             "id": "features",
@@ -360,7 +361,7 @@ class Nova2LiteSession(Session):
             "id": "vibration",
             "title": "Vibration",
             "type": "vibration",
-            "note": "Percent strength. The Nova 2 Lite has grip motors; trigger strengths are stored for models with trigger motors.",
+            "note": "Percent strength.",
             "fields": [
                 {"path": "vibration.left_grip", "label": "Left grip", "type": "range", "min": 0, "max": 100, "suffix": "%"},
                 {"path": "vibration.right_grip", "label": "Right grip", "type": "range", "min": 0, "max": 100, "suffix": "%"},
@@ -384,17 +385,11 @@ class Nova2LiteSession(Session):
             remap_sources = [{"id": _key_name(k), "label": _key_name(k)} for k in BLE_SOURCES]
             remap_targets = [{"id": _key_name(k), "label": _key_name(k)} for k in BLE_TARGETS]
             remap_targets += [{"id": "Disabled", "label": "Disabled"}, {"id": "Custom", "label": "Custom (made in another app)"}]
-            note = (
-                "Over Bluetooth the Nova 2 Lite exposes L4 and R4 for remapping (one gamepad target each). "
-                "Stick-direction targets need firmware 6900+ and are not offered here."
-            )
+            note = "Bluetooth: L4/R4 only, one target."
         else:
             remap_sources = [{"id": _key_name(k), "label": _key_name(k)} for k in USB_SOURCES]
             remap_targets = [{"id": _key_name(k), "label": _key_name(k)} for k in USB_TARGETS]
-            note = (
-                "Each button can be mapped to its own function (empty selection) or up to three buttons pressed together. "
-                "L4/R4 cannot be a target on the Nova 2 Lite."
-            )
+            note = "Up to 3 targets per button."
         groups.append({
             "id": "remap",
             "title": "Button remapping",
@@ -409,7 +404,7 @@ class Nova2LiteSession(Session):
             "id": "quick_trigger",
             "title": "Quick triggers",
             "type": "fields",
-            "note": "Reports a trigger as fully pressed early, like a hair trigger.",
+            "note": "Trigger reads full-press early.",
             "fields": [
                 {"path": "quick_trigger.left", "label": "Left trigger quick mode", "type": "toggle"},
                 {"path": "quick_trigger.right", "label": "Right trigger quick mode", "type": "toggle"},
@@ -420,7 +415,7 @@ class Nova2LiteSession(Session):
                 "id": "profiles",
                 "title": "On-board profile slot",
                 "type": "profile",
-                "note": "Only available over Bluetooth on this firmware. Switching changes which slot the controller runs.",
+                "note": "Bluetooth only.",
                 "total": self._profiles.get("total", 1),
                 "current": self._profiles.get("current", 0),
             })

@@ -128,8 +128,8 @@ class MacBluetoothParsingTests(unittest.TestCase):
         self.assertTrue(generic["guide_only"])
         self.assertEqual(generic["connection"], "bluetooth")
         self.assertEqual(generic["battery"], 63)
-        self.assertIn("GameSir-Nova 2 Lite_xxxx", generic["note"])
-        self.assertIn("2.4 GHz dongle", generic["note"])
+        self.assertIn("input only", generic["note"].lower())
+        self.assertIn("Pair over Bluetooth", generic["note"])
 
         nova = mgr._bt_device_item({"name": "GameSir-Nova 2 Lite", "address": "aa", "battery": None})
         self.assertEqual(nova["model_id"], "nova2lite")
@@ -143,7 +143,7 @@ class MacBluetoothParsingTests(unittest.TestCase):
         self.assertEqual(guide["model"]["id"], "bluetooth_connected")
         notes = " ".join(guide["model"]["notes"])
         self.assertIn("input", notes.lower())
-        self.assertIn("Wireless Controller", notes)
+        self.assertIn("Test", notes)
         self.assertIn("bluetooth", guide["guide"])
 
 

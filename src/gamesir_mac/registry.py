@@ -122,63 +122,38 @@ MODELS: tuple[ModelInfo, ...] = (
             "backup",
         ),
         notes=(
-            "GameSir Mac configures the Super Nova over the 2.4 GHz dongle "
-            "(vendor HID channel 0xFFA0). On macOS no configurable vendor HID "
-            "collection has been observed over USB-C so far — the cable "
-            "enumerates as DualShock 4 or XInput.",
-            "GameSir Connect's Windows model table also lists a wired T4NPro "
-            "configuration mode (PID 0x100E, usage page 0xFFFF). Plugging the "
-            "pad in over USB-C with --debug will show what macOS exposes.",
-            "The dongle's USB ID 0x103E is shared with the Tarantula Pro. "
-            "GameSir Mac asks the pad which device it is (type 3 = Super Nova) "
-            "before allowing any write.",
-            "Over Bluetooth the pad emulates a DualShock 4 (PC/Apple mode) or "
-            "a Switch Pro Controller, both of which macOS supports natively. "
-            "The BLE identity “GameSir-Nova Pro” is scanned by Pair over Bluetooth.",
+            "Configure over the 2.4 GHz dongle, or try Bluetooth Android mode via Pair over Bluetooth.",
+            "0x103E dongle ID is shared with Tarantula Pro; the app verifies the device before writing.",
         ),
         guide=_guide(
             dongle={
-                "title": "2.4 GHz dongle — full configuration + play",
+                "title": "2.4 GHz dongle · settings + play",
                 "steps": [
-                    "Set the switch on the back of the controller to 2.4 GHz.",
-                    "Plug the USB receiver directly into the MacBook (not a hub if you can avoid it).",
-                    "Press the Home button to turn the controller on and wait for it to link to the receiver.",
-                    "Open this app — the Super Nova appears automatically over the receiver and all settings are available.",
+                    "Switch the controller to 2.4 GHz and plug the receiver into the Mac.",
+                    "Turn the pad on and wait for it to link.",
+                    "Open GameSir Mac — settings are ready.",
                 ],
-                "names": ["GameSir-Dongle", "3537:103E"],
-                "mac_notes": (
-                    "Native macOS games cannot read the dongle's Xbox 360 input "
-                    "interface without a driver. Use Bluetooth DS4/Switch mode "
-                    "for native games, or run the game through Steam (Steam "
-                    "provides an Xbox controller driver on macOS).",
-                ),
-            },
-            wired={
-                "title": "USB-C cable — charging + play (configuration not enabled on macOS yet)",
-                "steps": [
-                    "Plug the controller into the MacBook with a data-capable USB-C cable.",
-                    "A cold plug-in normally enumerates as a DualShock 4 (054C:09CC), which macOS supports natively as a gamepad.",
-                    "If it enumerates as XInput (3537:100E), macOS has no driver; open the game through Steam, or switch to Bluetooth DS4/Switch mode.",
-                    "GameSir Connect on Windows also exposes a wired T4NPro config mode (PID 0x100E, usage page 0xFFFF), but macOS does not show a vendor HID channel here in our tests yet. Use the 2.4 GHz receiver to configure, and run --debug with USB-C plugged in if you want to help investigate.",
-                ],
-                "names": ["Wireless Controller", "3537:100E", "054C:09CC"],
-                "mac_notes": "The controller stores settings on-board, so changes made over the dongle apply in cable and Bluetooth modes too.",
+                "names": ["3537:103E"],
+                "mac_notes": "For native games outside Steam, use Bluetooth DS4/Switch mode.",
             },
             bluetooth={
-                "title": "Bluetooth — works with games on macOS",
+                "title": "Bluetooth · play + settings",
                 "steps": [
-                    "Set the switch on the back of the controller to Bluetooth.",
-                    "Press Home to power on. For PC/Apple (DS4) mode hold Home + B until channels 2, 3 and 4 flash quickly; for Switch mode hold Home + Y; for Android mode hold Home + A.",
-                    "Open System Settings → Bluetooth, click Connect beside “Wireless Controller” (DS4 mode) or “Pro Controller” (Switch mode).",
-                    "Finish pairing. macOS reconnects a paired controller automatically when you turn it on.",
+                    "Play: switch to Bluetooth, hold Home + B until 2–4 flash, then pair “Wireless Controller” in System Settings → Bluetooth.",
+                    "Switch mode: hold Home + Y and pair “Pro Controller”.",
+                    "Settings: hold Home + A until 3–4 flash, then click Pair over Bluetooth and pick “GameSir-Nova Pro”. Don’t pair it in System Settings first.",
                 ],
                 "names": ["Wireless Controller", "Pro Controller", "GameSir-Nova Pro"],
-                "mac_notes": (
-                    "DS4 mode gives analogue triggers, rumble and native macOS "
-                    "gamepad support. Switch mode is also natively supported. "
-                    "Settings configured over the dongle are stored on-board and "
-                    "follow the controller to Bluetooth."
-                ),
+                "mac_notes": "DS4 mode supports triggers, rumble and auto-reconnect.",
+            },
+            wired={
+                "title": "USB-C · play + charge",
+                "steps": [
+                    "Plug a data USB-C cable into the Mac.",
+                    "Cold plug appears as DualShock 4; XInput mode needs Steam.",
+                    "For settings on macOS, use the dongle or Bluetooth Android mode.",
+                ],
+                "names": ["054C:09CC", "3537:100E"],
             },
         ),
     ),
@@ -209,63 +184,37 @@ MODELS: tuple[ModelInfo, ...] = (
             "bluetooth_config",
         ),
         notes=(
-            "Hold View + Menu for 2 seconds to cycle the mode light: green "
-            "(PC/Xbox), red (Switch), blue (PlayStation/DS4).",
-            "The configuration channel exists in green USB/dongle mode (HID "
-            "usage page 0xFF7A) and over Bluetooth LE in Android mode "
-            "(“GameSir-Nova 2 Lite_xxxx”, GCM service 0x8650).",
-            "In blue mode the cable enumerates as a DualShock 4 (054C:09CC) "
-            "and is a native macOS gamepad, but has no settings channel.",
-            "Not the same hardware as the original Nova Lite — never flash "
-            "firmware meant for another model.",
+            "View + Menu cycles green (PC), red (Switch), blue (DualShock 4).",
+            "Never flash firmware meant for another Nova model.",
         ),
         guide=_guide(
             wired={
-                "title": "USB-C cable — configure, then play",
+                "title": "USB-C · settings + play",
                 "steps": [
-                    "Plug a data-capable USB-C cable directly into the MacBook.",
-                    "Hold View + Menu for 2 seconds until the Home light is green (PC/Xbox mode).",
-                    "Open this app — it finds 3537:100F and lets you change deadzones, remaps, vibration, lighting and features.",
-                    "To play outside Steam, hold View + Menu again until the light is blue (DualShock 4) — macOS then sees a native gamepad. Your settings stay stored on-board.",
+                    "Plug in USB-C and hold View + Menu 2 s until the light is green.",
+                    "Change settings here.",
+                    "For native games, press View + Menu again for blue (DualShock 4) or red (Switch).",
                 ],
-                "names": ["XBOX 360 For Windows", "3537:100F"],
-                "mac_notes": (
-                    "Green mode over USB has no macOS gamepad driver outside "
-                    "Steam. Blue mode gives a native DualShock 4 but cannot be "
-                    "configured until you switch back to green. Red (Switch) "
-                    "mode is also natively supported."
-                ),
+                "names": ["3537:100F"],
+                "mac_notes": "Green mode needs Steam for non-Steam games.",
             },
             dongle={
-                "title": "2.4 GHz dongle — wireless play + configuration",
+                "title": "2.4 GHz dongle",
                 "steps": [
-                    "Plug the receiver into the MacBook and turn the controller on; wait for it to link.",
-                    "Hold View + Menu for 2 seconds until the Home light is green.",
-                    "Open this app — the receiver appears as 3537:1098 and exposes the same settings as the cable.",
-                    "For native macOS games without Steam, switch to blue mode (DualShock 4) or use Bluetooth DS4 mode.",
+                    "Plug in the receiver, turn the pad on, hold View + Menu until green.",
+                    "Settings are ready here.",
                 ],
-                "names": ["2.4G", "3537:1098", "3537:2106 (idle receiver)"],
-                "mac_notes": (
-                    "On macOS the receiver's XInput interface also needs Steam "
-                    "for non-Steam games. Re-plugging the receiver resets a "
-                    "dropped input stream."
-                ),
+                "names": ["3537:1098"],
+                "mac_notes": "Use blue/red mode for native games.",
             },
             bluetooth={
-                "title": "Bluetooth — pair the config channel or a native gamepad",
+                "title": "Bluetooth",
                 "steps": [
-                    "With the controller off, hold Home + A for 2 seconds until the light flashes yellow (Android mode).",
-                    "Open System Settings → Bluetooth and pair “GameSir-Nova 2 Lite” (the classic HID gamepad name).",
-                    "For wireless configuration, use “Scan Bluetooth” in this app and pick “GameSir-Nova 2 Lite_xxxx” (the BLE GCM channel).",
-                    "If pairing fails, remove the old entry and hold Home + Screenshot for 2 seconds to re-enter pairing.",
+                    "Settings: off + hold Home + A 2 s (yellow), click Pair over Bluetooth and pick “GameSir-Nova 2 Lite_xxxx”.",
+                    "Play: pair “GameSir-Nova 2 Lite” in System Settings → Bluetooth.",
                 ],
-                "names": ["GameSir-Nova 2 Lite", "GameSir-Nova 2 Lite_*"],
-                "mac_notes": (
-                    "The BLE config identity is separate from the classic "
-                    "Bluetooth gamepad identity. Bluetooth configuration is "
-                    "supported by this app; live input over Bluetooth is read "
-                    "by macOS and games."
-                ),
+                "names": ["GameSir-Nova 2 Lite_xxxx", "GameSir-Nova 2 Lite"],
+                "mac_notes": "Paired controllers reconnect automatically.",
             },
         ),
     ),

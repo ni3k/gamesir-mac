@@ -208,12 +208,16 @@ function renderDeviceList() {
     }
     if (d.demo) tags.push(el('span', { class: 'tag tag-purple', text: 'Demo' }));
     const sub = isGuideOnly
-      ? `${d.transport || 'USB HID'} · ${d.identity || ''}`
-      : `${d.connection} · ${d.transport}`;
+      ? (d._sub || `${connectionLabel(d.connection)} · ${d.identity || ''}`)
+      : `${connectionLabel(d.connection)} · ${d.identity || ''}`;
+    if (isBtConnected) {
+      const subText = `${connectionLabel(d.connection)} · ${d.identity || ''}`;
+      d._sub = subText;
+    }
     const btn = el('button', {
       class: `device-item ${active ? 'active' : ''} ${isGuideOnly ? 'guide' : ''}`,
       onclick: () => selectDevice(d),
-      title: isGuideOnly ? 'This model is recognized — connection guidance available' : 'Open this controller',
+      title: isGuideOnly ? 'Open test & connection help' : 'Open this controller',
     },
       el('span', { class: 'device-dot' }),
       el('span', { class: 'device-body' },
@@ -294,6 +298,7 @@ async function loadDevices(force = false) {
 }
 
 function applyStateResponse(res) {
+  stopLive();
   app.state = res;
   app.draft = clone(res.settings);
   app.dirty = false;
@@ -355,18 +360,10 @@ function renderHero(info, opts = {}) {
   badge.textContent = guideOnly ? 'Guide only' : connectionLabel(info.connection);
   badge.className = 'badge ' + (guideOnly ? 'badge-yellow' : connectionBadgeClass(info.connection));
   $('#heroDemoBadge').hidden = !(info.demo || opts.demo);
-  $('#heroSub').textContent = guideOnly
-    ? `${info.transport || 'USB HID'} · ${info.identity || ''}${info.note ? ' — ' + info.note : ''}`
-    : `${info.transport || ''} · ${info.identity || ''}`;
+  $('#heroSub').textContent = [info.family, info.identity].filter(Boolean).join(' · ');
 
   const meta = $('#heroMeta');
-  meta.innerHTML = '';
-  if (info.family) meta.append(el('span', {}, el('b', { text: 'Family ' }), info.family));
-  if (info.firmware) meta.append(el('span', {}, el('b', { text: 'Firmware ' }), info.firmware));
-  if (info.mac) meta.append(el('span', {}, el('b', { text: 'MAC ' }), info.mac));
-  if (info.gcm_version) meta.append(el('span', {}, el('b', { text: 'GCM ' }), info.gcm_version));
-  if (info.version_raw) meta.append(el('span', {}, el('b', { text: 'Version ' }), info.version_raw));
-  if (info.device_type !== undefined && info.device_type !== null) meta.append(el('span', {}, el('b', { text: 'Device type ' }), String(info.device_type)));
+  if (meta) meta.innerHTML = '';
 
   const stats = $('#heroStats');
   stats.innerHTML = '';
@@ -389,27 +386,18 @@ function renderHero(info, opts = {}) {
         el('div', { class: 'stat-value', text: info.firmware }),
       ));
     }
-    const capCount = (opts.capabilities || []).filter((c) => ['deadzones', 'remap', 'vibration', 'lighting'].includes(c)).length;
-    stats.append(el('div', { class: 'stat' },
-      el('div', { class: 'stat-label', text: 'Editing' }),
-      el('div', { class: 'stat-value', text: capCount >= 3 ? 'Full' : 'Basic' }),
-    ));
   }
 }
 
 function updateTabs() {
   const caps = (app.state && app.state.capabilities) || [];
-  const hasLive = caps.includes('live_input');
   const hasBackup = caps.includes('backup');
   for (const btn of document.querySelectorAll('#tabs .tab')) {
     const tab = btn.dataset.tab;
-    btn.hidden = false;
+    btn.hidden = tab === 'backup' && !hasBackup;
     btn.disabled = false;
     btn.classList.toggle('active', tab === app.activeTab);
-    if (tab === 'live' && !hasLive) {
-      btn.title = 'Live input is not available on this connection';
-    } else btn.title = '';
-    if (tab === 'backup' && !hasBackup) btn.hidden = true;
+    btn.title = '';
   }
 }
 
@@ -426,7 +414,7 @@ function setTab(tab) {
     const panel = document.getElementById('tab-' + id);
     if (panel) panel.hidden = !(id === app.activeTab);
   }
-  if (app.activeTab === 'live') startLive(); else stopLive();
+  if (app.activeTab === 'live') renderLive(); else stopLive();
   if (app.activeTab === 'backup') renderBackup();
   if (app.activeTab === 'guide') renderGuide();
 }
@@ -738,36 +726,21 @@ function discardChanges() {
   toast('Changes discarded.', 'info', 1800);
 }
 
-/* ---------- live input ---------- */
-const LIVE_BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'View', 'Menu', 'Home', 'L3', 'R3', 'Capture', 'M'];
+/* ---------- test controller (live input) ---------- */
+const LIVE_BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'View', 'Menu', 'Home', 'L3', 'R3', 'Capture', 'Touchpad', 'M'];
 const LIVE_DPAD = [['up', 'D↑'], ['down', 'D↓'], ['left', 'D←'], ['right', 'D→']];
 
-function renderLive() {
-  const root = $('#liveRoot');
+function buildTester(root) {
   root.innerHTML = '';
-  const caps = (app.state && app.state.capabilities) || [];
-  const info = app.state.info;
-  $('#liveFirmware').textContent = info.firmware ? `firmware ${info.firmware}` : '';
-  $('#liveNote').textContent = caps.includes('live_input')
-    ? 'Real-time state from the 0xF4 state reports on the configuration channel. Press buttons and move the sticks.'
-    : 'Live input is not exposed on this configuration connection.';
-  if (!caps.includes('live_input')) {
-    const msg = app.state.info.model_id === 'supernova'
-      ? 'The Super Nova dongle channel carries settings but not live input reports. Games read the controller through the system driver; this app focuses on configuration.'
-      : 'Live input is read by macOS and games through the gamepad identity. The Bluetooth LE GCM configuration channel on firmware 8201 does not stream live input.';
-    root.append(el('div', { class: 'live-unavailable' }, msg));
-    return;
-  }
+  root.dataset.built = '1';
+  const msg = el('div', { class: 'test-msg' });
+  const meta = el('div', { class: 'test-source muted' });
+  const wrap = el('div', { class: 'test-wrap' });
   const pad = el('div', { class: 'pad-visual' });
-  const leftStick = el('div', { class: 'stick', style: 'left:30%;top:53%' },
-    el('div', { class: 'stick-dot', id: 'liveStickL' }),
-    el('span', { class: 'stick-label', text: 'Left stick' }),
+  pad.append(
+    el('div', { class: 'stick', style: 'left:30%;top:53%' }, el('div', { class: 'stick-dot', 'data-live': 'stickL' })),
+    el('div', { class: 'stick', style: 'left:70%;top:53%' }, el('div', { class: 'stick-dot', 'data-live': 'stickR' })),
   );
-  const rightStick = el('div', { class: 'stick', style: 'left:70%;top:53%' },
-    el('div', { class: 'stick-dot', id: 'liveStickR' }),
-    el('span', { class: 'stick-label', text: 'Right stick' }),
-  );
-  pad.append(leftStick, rightStick);
   const buttons = el('div', { class: 'live-buttons' });
   for (const b of LIVE_BUTTONS) buttons.append(el('span', { class: 'live-btn', 'data-btn': b, text: b }));
   for (const [k, label] of LIVE_DPAD) buttons.append(el('span', { class: 'live-btn', 'data-dpad': k, text: label }));
@@ -776,72 +749,108 @@ function renderLive() {
   for (const t of ['LT', 'RT']) {
     trig.append(el('div', { class: 'trigger-line' },
       el('span', { text: t }),
-      el('div', { class: 'trigger-track' }, el('div', { class: 'trigger-fill', id: `liveTrig${t}` })),
-      el('span', { id: `liveTrigVal${t}`, text: '0', style: 'width:34px;text-align:right;font-family:var(--mono)' }),
+      el('div', { class: 'trigger-track' }, el('div', { class: 'trigger-fill', 'data-live': 'trig' + t })),
+      el('span', { 'data-live': 'trigval' + t, text: '0', style: 'width:30px;text-align:right;font-family:var(--mono)' }),
     ));
   }
   side.append(trig);
   const readout = el('div', { class: 'live-readout' });
-  for (const [id, label] of [['lx', 'Left X'], ['ly', 'Left Y'], ['rx', 'Right X'], ['ry', 'Right Y']]) {
-    readout.append(el('div', { class: 'live-metric' }, el('div', { class: 'k', text: label }), el('div', { class: 'v', id: `live_${id}`, text: '0' })));
+  for (const [id, label] of [['lx', 'LX'], ['ly', 'LY'], ['rx', 'RX'], ['ry', 'RY']]) {
+    readout.append(el('div', { class: 'live-metric' }, el('div', { class: 'k', text: label }), el('div', { class: 'v', 'data-live': id, text: '0' })));
   }
   side.append(readout);
-  root.append(pad, side);
-  root.querySelector('.live-buttons')?.remove();
-  // Add buttons under the pad by wrapping pad + buttons in a column.
-  const leftCol = el('div', {}, pad, buttons);
-  root.innerHTML = '';
-  root.append(leftCol, side);
-  updateLiveUI(app.liveData);
+  wrap.append(el('div', {}, pad, buttons), side);
+  wrap.hidden = true;
+  root.append(meta, msg, wrap);
 }
 
-function updateLiveUI(data) {
-  if (!data) return;
-  const st = data.state || data;
-  if (!st || !st.sticks) return;
-  const clamp = (v) => Math.max(-1, Math.min(1, v / 32767));
-  const dotL = $('#liveStickL'), dotR = $('#liveStickR');
+function setTesterMessage(root, text) {
+  if (root.dataset.built !== '1') buildTester(root);
+  const msg = root.querySelector('.test-msg');
+  const wrap = root.querySelector('.test-wrap');
+  const meta = root.querySelector('.test-source');
+  if (text) {
+    msg.hidden = false; msg.textContent = text;
+    wrap.hidden = true; if (meta) meta.textContent = '';
+  } else {
+    msg.hidden = true; wrap.hidden = false;
+  }
+}
+
+function updateTester(root, st, res) {
+  if (!root || !st || !st.sticks) return;
+  setTesterMessage(root, null);
+  const q = (s) => root.querySelector(`[data-live="${s}"]`);
+  const clamp = (v) => Math.max(-1, Math.min(1, (Number(v) || 0) / 32767));
+  const dotL = q('stickL'), dotR = q('stickR');
   if (dotL) dotL.style.transform = `translate(calc(-50% + ${(clamp(st.sticks.left.x) * 30).toFixed(1)}px), calc(-50% + ${(-clamp(st.sticks.left.y) * 30).toFixed(1)}px))`;
   if (dotR) dotR.style.transform = `translate(calc(-50% + ${(clamp(st.sticks.right.x) * 30).toFixed(1)}px), calc(-50% + ${(-clamp(st.sticks.right.y) * 30).toFixed(1)}px))`;
-  for (const b of LIVE_BUTTONS) {
-    const node = document.querySelector(`.live-btn[data-btn="${b}"]`);
-    if (node) node.classList.toggle('on', !!(st.buttons && st.buttons[b]));
-  }
-  for (const [k] of LIVE_DPAD) {
-    const node = document.querySelector(`.live-btn[data-dpad="${k}"]`);
-    if (node) node.classList.toggle('on', !!(st.dpad && st.dpad[k]));
-  }
+  root.querySelectorAll('[data-btn]').forEach((node) => node.classList.toggle('on', !!(st.buttons && st.buttons[node.dataset.btn])));
+  root.querySelectorAll('[data-dpad]').forEach((node) => node.classList.toggle('on', !!(st.dpad && st.dpad[node.dataset.dpad])));
   for (const t of ['LT', 'RT']) {
     const val = (st.triggers && st.triggers[t]) || 0;
-    const fill = document.getElementById(`liveTrig${t}`);
-    const txt = document.getElementById(`liveTrigVal${t}`);
+    const fill = q('trig' + t), txt = q('trigval' + t);
     if (fill) fill.style.width = `${(val / 255 * 100).toFixed(1)}%`;
     if (txt) txt.textContent = String(val);
   }
   for (const [id, x] of [['lx', st.sticks.left.x], ['ly', st.sticks.left.y], ['rx', st.sticks.right.x], ['ry', st.sticks.right.y]]) {
-    const node = document.getElementById(`live_${id}`);
+    const node = q(id);
     if (node) node.textContent = String(x);
   }
-  const fw = $('#liveFirmware');
-  if (fw && st.firmware) fw.textContent = `firmware ${st.firmware}`;
+  const meta = root.querySelector('.test-source');
+  if (meta) {
+    const parts = [];
+    if (res && res.name) parts.push(res.name);
+    if (st.firmware) parts.push(`fw ${st.firmware}`);
+    meta.textContent = parts.join(' · ');
+  }
 }
 
-function startLive() {
-  stopLive();
-  if (!app.state || !(app.state.capabilities || []).includes('live_input')) return;
-  app.liveTimer = setInterval(async () => {
-    if (app.activeTab !== 'live' || !app.state) { stopLive(); return; }
-    try {
-      const res = await api('/api/live');
-      if (res.available) {
-        app.liveData = res;
-        updateLiveUI(res);
-      }
-    } catch (_) { /* keep polling */ }
-  }, 100);
+function unavailableHint() {
+  const model = app.state ? app.state.info.model_id : (app.guideOnly ? app.guideOnly.device.model_id : '');
+  const conn = app.state ? String(app.state.info.connection || '') : '';
+  if (model === 'supernova') return 'No live input on this connection. Connect in Bluetooth DualShock 4 mode to test.';
+  if (model === 'nova2lite' && conn.includes('bluetooth')) return 'Live test works over USB/dongle or Bluetooth DualShock 4 mode.';
+  if (app.guideOnly) return 'No live input found. Pair the controller and try again.';
+  return 'No live input on this connection.';
 }
+
+async function pollTest() {
+  const root = app.liveRoot;
+  if (!root || !root.isConnected) return;
+  try {
+    const res = await api('/api/test-live' + (app.guideOnly ? '?prefer=ds4' : ''));
+    if (root !== app.liveRoot) return;
+    if (res.available) updateTester(root, res.state, res);
+    else {
+      if (root.dataset.built !== '1') buildTester(root);
+      setTesterMessage(root, unavailableHint());
+    }
+  } catch (e) {
+    if (root === app.liveRoot) {
+      if (root.dataset.built !== '1') buildTester(root);
+      setTesterMessage(root, e.message);
+    }
+  }
+}
+
+function attachLiveRoot(root) {
+  stopLive();
+  app.liveRoot = root;
+  if (root.dataset.built !== '1') buildTester(root);
+  pollTest();
+  app.liveTimer = setInterval(pollTest, 100);
+}
+
 function stopLive() {
   if (app.liveTimer) { clearInterval(app.liveTimer); app.liveTimer = null; }
+  app.liveRoot = null;
+}
+
+function renderLive() {
+  const badge = $('#liveFirmware');
+  if (badge) badge.hidden = true;
+  attachLiveRoot($('#liveRoot'));
 }
 
 /* ---------- connection guide ---------- */
@@ -867,48 +876,46 @@ function guideCard(conn, g, current) {
 function highlightKeys(text) {
   return esc(text).replace(/(Home \+ [A-Za-z]+|View \+ Menu|Menu \+ View|B \+ Xbox|Y \+ Home|B \+ Home|A \+ Home|Home \+ A|Home \+ B|Home \+ Y)/g, '<kbd>$1</kbd>');
 }
+function guideGrid(model, curConn) {
+  const guide = model.guide || {};
+  const grid = el('div', { class: 'guide-grid' });
+  for (const conn of ['dongle', 'bluetooth', 'wired']) {
+    if (guide[conn]) grid.append(guideCard(conn, guide[conn], curConn === conn));
+  }
+  for (const [conn, g] of Object.entries(guide)) {
+    if (!['dongle', 'bluetooth', 'wired'].includes(conn)) grid.append(guideCard(conn, g, curConn === conn));
+  }
+  return grid;
+}
 
 function renderGuide() {
   const root = $('#guideRoot');
   root.innerHTML = '';
   if (!app.state) return;
   const info = app.state.info;
-  const guide = info.guide || {};
-  root.append(el('div', { class: 'card', style: 'margin-bottom:16px' },
-    el('div', { class: 'card-head' }, el('div', {},
-      el('h3', { text: `${info.model} — connection & modes` }),
-      el('p', { class: 'muted', text: 'Pick the mode whose name macOS knows; once paired, macOS reconnects automatically.' }),
-    ),
-    isMac() ? el('button', { class: 'btn btn-small', text: 'Open Bluetooth settings', onclick: openBluetoothSettings }) : null),
-    info.notes && info.notes.length ? el('ul', { class: 'model-notes' }, info.notes.map((n) => el('li', { text: n }))) : null,
-  ));
-  const grid = el('div', { class: 'guide-grid' });
-  const curConn = String(info.connection || '').split(' ')[0];
-  const order = ['dongle', 'bluetooth', 'wired'];
-  for (const conn of order) {
-    if (guide[conn]) grid.append(guideCard(conn, guide[conn], curConn === conn));
-  }
-  for (const [conn, g] of Object.entries(guide)) {
-    if (!order.includes(conn)) grid.append(guideCard(conn, g, curConn === conn));
-  }
-  root.append(grid);
+  const head = el('div', { class: 'card guide-head' },
+    el('h3', { text: info.model }),
+    isMac() ? el('button', { class: 'btn btn-small', text: 'Bluetooth settings', onclick: openBluetoothSettings }) : null,
+  );
+  root.append(head);
+  root.append(guideGrid(info, String(info.connection || '').split(' ')[0]));
 }
+
 function isMac() { return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''); }
 async function openBluetoothSettings() {
   try {
     await api('/api/open-bluetooth', { method: 'POST', body: {} });
-    toast('Opened macOS Bluetooth settings.', 'info', 2000);
+    toast('Opened Bluetooth settings.', 'info', 2000);
   } catch (e) { toast(e.message, 'error'); }
 }
 
-/* ---------- guide-only view ---------- */
+/* ---------- input-only / guide-only view ---------- */
 async function showGuideOnly(device) {
   try {
     const data = await api('/api/guide?model=' + encodeURIComponent(device.model_id));
     app.guideOnly = { device, data };
     app.state = null; app.draft = null; app.dirty = false; app.activeSessionId = null;
     stopLive();
-    app.activeTab = 'guide';
     renderGuideOnly();
     renderDeviceList();
   } catch (e) { toast(e.message, 'error'); }
@@ -918,10 +925,17 @@ function renderGuideOnly() {
   const { device, data } = app.guideOnly;
   $('#emptyState').hidden = true;
   $('#deviceView').hidden = false;
-  renderHero({ ...(data.model || {}), model: data.model ? data.model.name : device.model, connection: device.connection, transport: device.transport, identity: device.identity, note: device.note }, { guideOnly: true });
+  const model = data.model || {};
+  renderHero({
+    model: model.name || device.model,
+    connection: device.connection,
+    transport: device.transport,
+    identity: device.identity,
+    note: device.note,
+    family: model.family,
+    guide_only: true,
+  }, { guideOnly: true });
   $('#tabs').hidden = true;
-  $('#guideOnlyBanner').hidden = false;
-  $('#guideOnlyBanner').textContent = device.note || 'This controller is recognized, but full editing is not implemented for it yet. Here is how to connect and use it on macOS.';
   $('#errorBanner').hidden = true;
   for (const id of ['settings', 'live', 'guide', 'backup']) {
     const panel = document.getElementById('tab-' + id);
@@ -929,22 +943,32 @@ function renderGuideOnly() {
   }
   const root = $('#guideRoot');
   root.innerHTML = '';
-  const model = data.model || {};
+  const banner = $('#guideOnlyBanner');
+  banner.hidden = !device.note;
+  banner.textContent = device.note || '';
+
+  const testCard = el('div', { class: 'card test-card' });
+  testCard.append(el('div', { class: 'card-head' },
+    el('h3', { text: 'Test controller' }),
+    el('span', { class: 'badge', text: 'Input only' }),
+  ));
+  const testerRoot = el('div', { class: 'tester-root' });
+  testCard.append(testerRoot);
+  const actions = el('div', { class: 'test-actions' },
+    el('button', { class: 'btn btn-small btn-primary', text: 'Pair over Bluetooth', onclick: openBluetoothModal }),
+    isMac() ? el('button', { class: 'btn btn-small', text: 'Bluetooth settings', onclick: openBluetoothSettings }) : null,
+  );
+  testCard.append(actions);
+  root.append(testCard);
+  attachLiveRoot(testerRoot);
+
+  const details = el('details', { class: 'card help-details' });
+  details.append(el('summary', { text: 'Connection help' }));
   if (model.notes && model.notes.length) {
-    root.append(el('div', { class: 'card', style: 'margin-bottom:16px' },
-      el('h3', { text: `${model.name || device.model} notes` }),
-      el('ul', { class: 'model-notes' }, model.notes.map((n) => el('li', { text: n }))),
-    ));
+    details.append(el('ul', { class: 'model-notes' }, model.notes.map((n) => el('li', { text: n }))));
   }
-  const grid = el('div', { class: 'guide-grid' });
-  const curConn = String(device.connection || '').split(' ')[0];
-  for (const conn of ['dongle', 'bluetooth', 'wired']) {
-    if (model.guide && model.guide[conn]) grid.append(guideCard(conn, model.guide[conn], curConn === conn));
-  }
-  for (const [conn, g] of Object.entries(model.guide || {})) {
-    if (!['dongle', 'bluetooth', 'wired'].includes(conn)) grid.append(guideCard(conn, g, false));
-  }
-  root.append(grid);
+  details.append(guideGrid(model, String(device.connection || '').split(' ')[0]));
+  root.append(details);
   renderApplyBar();
 }
 
@@ -996,7 +1020,7 @@ function renderBackup() {
   const backupCard = el('div', { class: 'card' });
   backupCard.append(el('div', { class: 'card-head' }, el('div', {},
     el('h3', { text: 'Controller backup' }),
-    el('p', { class: 'muted', text: 'Save every setting block as a JSON file, or restore a backup made on this Mac. Restores verify each write by reading it back before saving.' }),
+    el('p', { class: 'muted', text: 'Save or restore controller settings.' }),
   )));
   const actions = el('div', { class: 'profile-actions' },
     el('button', { class: 'btn', text: 'Download backup', onclick: downloadBackup }),
@@ -1007,7 +1031,7 @@ function renderBackup() {
     actions.append(el('button', { class: 'btn btn-danger', text: 'Restore factory defaults…', onclick: factoryReset }));
   }
   backupCard.append(actions);
-  backupCard.append(el('p', { class: 'hint', style: 'margin-top:10px', text: 'Backups can contain the controller’s Bluetooth pairing and calibration data for some models — keep them private.' }));
+  backupCard.append(el('p', { class: 'hint', style: 'margin-top:10px', text: 'Keep backups private.' }));
   root.append(backupCard);
 
   // Debug log card (only when started with --debug)
@@ -1015,7 +1039,7 @@ function renderBackup() {
     const debugCard = el('div', { class: 'card' });
     debugCard.append(el('div', { class: 'card-head' }, el('div', {},
       el('h3', { text: 'Debug log' }),
-      el('p', { class: 'muted', text: 'Detailed logs are being recorded for this session (launch tokens are redacted). Reproduce the problem, then download and share the log file.' }),
+      el('p', { class: 'muted', text: 'Recording this session. Download and share after reproducing the problem.' }),
     )));
     const pathEl = el('p', { class: 'hint', style: 'margin-bottom:10px;overflow-wrap:anywhere', text: `File: ${app.debugLogPath || '(unknown path)'}` });
     debugCard.append(pathEl);
@@ -1030,7 +1054,7 @@ function renderBackup() {
   const profCard = el('div', { class: 'card' });
   profCard.append(el('div', { class: 'card-head' }, el('div', {},
     el('h3', { text: 'Local profiles (this Mac)' }),
-    el('p', { class: 'muted', text: 'Save the current editor values under a name, then load or apply them with one click. Stored locally in this browser.' }),
+    el('p', { class: 'muted', text: 'Saved in this browser.' }),
   )));
   const nameInput = el('input', { type: 'text', placeholder: 'Profile name (e.g. Racing, FPS)', id: 'profileNameInput' });
   const form = el('div', { class: 'inline-form' },
@@ -1041,7 +1065,7 @@ function renderBackup() {
   const mine = loadProfiles().filter((p) => p.model_id === info.model_id);
   const list = el('div', { class: 'profile-list', style: 'margin-top:14px' });
   if (!mine.length) {
-    list.append(el('p', { class: 'hint', text: 'No profiles saved for this model yet.' }));
+    list.append(el('p', { class: 'hint', text: 'No profiles yet.' }));
   } else {
     for (const p of mine) {
       list.append(el('div', { class: 'profile-item' },
@@ -1191,9 +1215,9 @@ async function factoryReset() {
 /* ---------- Bluetooth pairing modal ---------- */
 async function openBluetoothModal() {
   const container = el('div', {});
-  container.append(el('p', { class: 'muted', text: 'Looking for GameSir Bluetooth LE configuration channels (Nova 2 Lite “GameSir-Nova 2 Lite_xxxx” in Android mode).' }));
-  container.append(el('p', { class: 'hint', style: 'margin-top:8px' },
-    'Super Nova and the Nova 2 Lite gamepad identities use classic Bluetooth/HID: pair those in System Settings → Bluetooth. Only the Nova 2 Lite BLE GCM channel can be configured wirelessly from this app.'));
+  container.append(el('p', { class: 'muted', text: 'Scanning for GameSir Bluetooth settings channels (Android mode).' }));
+  container.append(el('p', { class: 'hint', style: 'margin-top:6px' },
+    'Use Connect here for settings — don’t pair the GameSir entry in System Settings first. For play, pair DS4/Switch in System Settings.'));
   const list = el('div', { class: 'scan-list' }, el('div', { class: 'hint' }, el('span', { class: 'spinner' }), 'Scanning…'));
   container.append(list);
   showModal('Pair over Bluetooth', container);
@@ -1201,7 +1225,7 @@ async function openBluetoothModal() {
     const res = await api('/api/bluetooth/scan?timeout=6');
     list.innerHTML = '';
     if (!res.devices.length) {
-      list.append(el('p', { class: 'hint', text: 'No config channel found. On the Nova 2 Lite: turn it off, hold Home + A for 2 seconds until the light flashes yellow, then scan again.' }));
+      list.append(el('p', { class: 'hint', text: 'Nothing found. Hold Home + A for 2 s (Android mode), disconnect any GameSir entry in System Settings, then scan again.' }));
       return;
     }
     for (const d of res.devices) {
@@ -1213,7 +1237,7 @@ async function openBluetoothModal() {
   } catch (e) {
     list.innerHTML = '';
     list.append(el('p', { class: 'banner banner-error', text: e.message }));
-    list.append(el('p', { class: 'hint', text: 'Bluetooth LE needs the bleak package (pip install bleak) and Bluetooth permission for the terminal/Python on macOS.' }));
+    list.append(el('p', { class: 'hint', text: 'Allow Bluetooth for Terminal/Python in System Settings → Privacy & Security.' }));
   }
 }
 async function connectBluetooth(address) {
@@ -1269,12 +1293,10 @@ function renderAll() {
   const info = app.state.info;
   renderHero({ ...info, demo: app.state.demo }, { capabilities: app.state.capabilities || [] });
   updateTabs();
-  const hasLive = (app.state.capabilities || []).includes('live_input');
-  if (app.activeTab === 'live' && !hasLive) app.activeTab = 'settings';
   if (app.activeTab === 'backup' && !(app.state.capabilities || []).includes('backup')) app.activeTab = 'settings';
+  stopLive();
   setTab(app.activeTab);
   renderSettings();
-  renderLive();
   renderGuide();
   if (app.activeTab === 'backup') renderBackup();
 }
@@ -1314,6 +1336,7 @@ function wireEvents() {
   $('#demoBtn').addEventListener('click', toggleDemo);
   $('#emptyDemoBtn').addEventListener('click', () => { if (!app.demo) toggleDemo(); });
   $('#emptyGuideBtn').addEventListener('click', () => openModelGuide('supernova'));
+  $('#emptyPairBtn').addEventListener('click', openBluetoothModal);
   $('#debugBtn').addEventListener('click', downloadDebugLog);
   $('#scanBtBtn').addEventListener('click', openBluetoothModal);
   $('#applyBtn').addEventListener('click', applyChanges);

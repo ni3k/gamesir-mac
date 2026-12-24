@@ -36,7 +36,7 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(any("Home + B" in s for s in sn_guide["bluetooth"]["steps"]))
         n2 = registry.get_guide("nova2lite")
         self.assertTrue(any("View + Menu" in s for s in n2["wired"]["steps"]))
-        self.assertIn("DualShock 4", n2["wired"]["mac_notes"])
+        self.assertIn("DualShock 4", " ".join(n2["wired"]["steps"]))
         self.assertIn("bluetooth", registry.default_guide())
 
 

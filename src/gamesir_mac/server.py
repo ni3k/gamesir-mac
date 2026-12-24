@@ -261,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, **m.state(sid)})
             elif path == "/api/live":
                 self._json({"ok": True, **m.live()})
+            elif path == "/api/test-live":
+                prefer_ds4 = (qs.get("prefer") or [""])[0] == "ds4"
+                self._json({"ok": True, **m.test_live(prefer_ds4=prefer_ds4)})
             elif path == "/api/backup":
                 backup = m.backup()
                 self._json({"ok": True, "backup": backup})

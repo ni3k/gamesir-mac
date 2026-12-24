@@ -54,7 +54,7 @@ Diagnostics: `gamesir-mac --doctor` prints every GameSir USB HID collection and 
 
 - **Configure + play over USB-C:** plug a data cable in, then hold **View + Menu** for 2 seconds until the Home light is **green** (PC/Xbox mode). GameSir Mac finds `3537:100F`. For games outside Steam, hold **View + Menu** again until the light is **blue** (DualShock 4, native macOS gamepad) or **red** (Switch mode, Pro Controller). Settings stay on-board.
 - **Configure + play over the 2.4 GHz dongle:** plug in the receiver, turn the pad on, make sure the light is green. It appears as `3537:1098` with the same settings as the cable.
-- **Wireless configuration over Bluetooth LE:** with the pad off, hold **Home + A** for 2 seconds until the light flashes yellow (Android mode). Click **Pair over Bluetooth** in GameSir Mac and connect the `GameSir-Nova 2 Lite_xxxx` entry (the BLE GCM config channel). The classic gamepad identity (`GameSir-Nova 2 Lite`) is paired as usual in System Settings → Bluetooth.
+- **Wireless configuration over Bluetooth LE:** with the pad off, hold **Home + A** for 2 seconds until the light flashes yellow (Android mode). Click **Pair over Bluetooth** in GameSir Mac and connect the `GameSir-Nova 2 Lite_xxxx` (or Super Nova `GameSir-Nova Pro`) entry. Do this from the app, not System Settings — a BLE entry already connected to macOS stops advertising.
 - **Live input** is shown in the app over USB/dongle. Over Bluetooth LE the config channel on firmware 8201 doesn't stream live input.
 
 ### “I paired it as DualShock/Switch and don't see settings”
@@ -73,7 +73,7 @@ Use the **Pairing guides** list in the sidebar for per-model button combinations
 ## Using the app
 
 - **Settings** — changes stay local in the editor until you press **Apply to controller**. Every write is read back and verified; on a mismatch or failure the original value is restored and nothing is saved (Super Nova blocks are only committed with GameSir's `save_config_page` after all writes verify).
-- **Live input** — real-time sticks, triggers, D-pad and buttons decoded from the Nova 2 Lite's `0xF4` reports. One-click **Send test pulse** previews vibration.
+- **Test controller** — real-time stick/button/trigger check for configurable controllers and for input-only Bluetooth DualShock 4 mode (reads standard DS4 HID reports on macOS). One-click **Send test pulse** previews vibration.
 - **Connect & modes** — step-by-step instructions for every connection type, tailored to your model, with a shortcut to macOS Bluetooth settings.
 - **Profiles & backup** — download/copy a full controller backup, restore from a file with rollback, restore factory defaults (Nova 2 Lite), save unlimited named local profiles, load them into the editor, apply with one click, export/import JSON.
 - **Hot-plug friendly** — the sidebar polls USB every few seconds and connects automatically when a supported controller appears. Bluetooth-connected DualShock/Switch/Xbox gamepads also appear in the sidebar, marked **Connected · Input only**, with model-specific guidance. Launching the app while it is already running just re-opens the existing panel.

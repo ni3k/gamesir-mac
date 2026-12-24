@@ -15,6 +15,7 @@ from .devices.supernova import SuperNovaSession
 from .protocols import supernova as sn
 from .simulator import make_demo_sessions
 from .transports import ble, hid_usb
+from .transports.ds4_hid import Ds4InputMonitor
 
 log = logging.getLogger("gamesir_mac.manager")
 
@@ -31,6 +32,8 @@ class Manager:
         self._last_scan = 0.0
         self._scan_interval = 1.5
         self._hid_available: bool | None = None
+        self._ds4_monitor: Ds4InputMonitor | None = None
+        self._ble_names: dict[str, str] = {}
 
     # -- helpers -----------------------------------------------------------
 
@@ -323,30 +326,11 @@ class Manager:
             model_id = "bluetooth_connected"
             model_name = f"Bluetooth gamepad · {name}"
         if model_id == "nova2lite":
-            note = (
-                "Connected over Bluetooth as the classic gamepad (input only). "
-                "For wireless configuration, put the Nova 2 Lite in Android mode "
-                "(hold Home + A until the light flashes yellow) and connect its "
-                "separate BLE channel “GameSir-Nova 2 Lite_xxxx” with “Pair over "
-                "Bluetooth”, or use USB-C / the 2.4 GHz dongle."
-            )
+            note = "Input only. To edit settings: Pair over Bluetooth (Home + A, Android mode) or use USB-C / dongle."
         elif model_id == "supernova":
-            note = (
-                "Connected over Bluetooth as a native macOS gamepad (input only). "
-                "GameSir Mac configures a Super Nova over its 2.4 GHz dongle; "
-                "settings saved there stay on the controller. For wireless "
-                "configuration, try “Pair over Bluetooth” and connect the "
-                "GameSir-Nova Pro BLE channel."
-            )
+            note = "Input only. To edit settings: click Pair over Bluetooth (Home + A) or use the 2.4 GHz dongle."
         else:
-            note = (
-                f"Connected to macOS over Bluetooth as “{name}” (input only). "
-                "Bluetooth DualShock/Switch identities carry game input but not "
-                "GameSir's settings channel. Nova 2 Lite can be configured over "
-                "USB-C/2.4 GHz dongle, or wirelessly via its BLE channel "
-                "“GameSir-Nova 2 Lite_xxxx” (Android mode, Home + A). Super Nova "
-                "is configured over the 2.4 GHz dongle."
-            )
+            note = f"Connected over Bluetooth as “{name}” (input only). To edit settings, use Pair over Bluetooth (Home + A) or the 2.4 GHz dongle / USB-C."
         addr = bt.get("address") or ""
         return {
             "id": f"bt:{addr or name}",
@@ -414,6 +398,47 @@ class Manager:
             data = session.live()
             return {"available": data is not None, "state": data}
 
+    def _ds4(self) -> Ds4InputMonitor:
+        if self._ds4_monitor is None:
+            self._ds4_monitor = Ds4InputMonitor()
+        return self._ds4_monitor
+
+    def test_live(self, prefer_ds4: bool = False) -> dict[str, Any]:
+        """Live input for the Test controller zone.
+
+        Prefers the active session's own live stream; for input-only
+        controllers (Bluetooth DualShock 4 mode) falls back to reading the
+        standard DS4 HID input reports.  When viewing a guide-only Bluetooth
+        device, ``prefer_ds4=True`` skips the active config session.
+        """
+        if not prefer_ds4:
+            with self._lock:
+                session = self._sessions.get(self._active_id) if self._active_id else None
+                if session is not None and "live_input" in (session.info().get("capabilities") or []):
+                    data = session.live()
+                    if data is not None:
+                        return {
+                            "available": True,
+                            "source": "session",
+                            "name": session.info().get("model") or "Controller",
+                            "state": data,
+                        }
+            if self._demo:
+                return {"available": False, "error": "Demo controller has no live input on this connection"}
+        mon = self._ds4()
+        data = mon.poll()
+        if data is not None:
+            return {
+                "available": True,
+                "source": "ds4",
+                "name": mon.name or "DualShock 4 compatible controller",
+                "state": data,
+            }
+        return {
+            "available": False,
+            "error": mon.error or "No live controller input available on this connection",
+        }
+
     def backup(self) -> dict[str, Any]:
         with self._lock:
             return self.active_session().backup()
@@ -445,6 +470,9 @@ class Manager:
         try:
             devices = ble.scan_gcm(timeout=min(max(timeout, 2.0), 15.0))
             log.info("Bluetooth config scan returned %d device(s)", len(devices))
+            for d in devices:
+                if d.get("address"):
+                    self._ble_names[str(d["address"])] = str(d.get("name") or "")
             return devices
         except Exception as exc:
             log.warning("Bluetooth config scan failed: %s", exc)
@@ -470,6 +498,9 @@ class Manager:
                 connection="bluetooth",
                 identity=address,
             )
+            device_name = self._ble_names.get(address)
+            if device_name:
+                session.display_name = device_name
             session._open_info()
         except Exception as exc:
             log.exception("Bluetooth connect to %s failed", address)
@@ -512,15 +543,13 @@ class Manager:
             guide = registry.default_guide()
             model = {
                 "id": "bluetooth_connected",
-                "name": "Bluetooth controller",
+                "name": "Bluetooth gamepad",
                 "family": "Bluetooth HID",
                 "protocol": "hid",
                 "config": "guide",
                 "notes": [
-                    "macOS reads Bluetooth GameSir pads as a DualShock 4 (“Wireless Controller”), Switch Pro Controller (“Pro Controller”) or Xbox controller. These identities carry game input, rumble and battery, but not GameSir's settings channel.",
-                    "Nova 2 Lite: wireless configuration uses a separate Bluetooth LE channel, “GameSir-Nova 2 Lite_xxxx”. Put the pad in Android mode (hold Home + A until the light flashes yellow) and use “Pair over Bluetooth”.",
-                    "Super Nova: configuration is available over the 2.4 GHz dongle and stays stored on the controller for Bluetooth play.",
-                    "macOS reconnects a paired controller automatically when it turns on.",
+                    "This Bluetooth mode is input only. Use Test to check buttons and sticks.",
+                    "For settings: Pair over Bluetooth in Android mode (Home + A) for Nova 2 Lite / Super Nova, or use the dongle / USB-C.",
                 ],
                 "guide": guide,
             }

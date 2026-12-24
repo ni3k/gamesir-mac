@@ -209,7 +209,8 @@ byte 7  M=40
 - Vibration strength is floored by firmware to multiples of 25 in some paths; Nova 2 Lite has no trigger motors.
 - USB `F1` remap accepts only gamepad targets (refuses stick directions and "none"). Bluetooth `1F` exposes only L4/R4, one target each (stick directions require firmware ≥ 6900 and are not offered here).
 - Auto-sleep and profile slots have no reply over USB on this firmware; they are exposed over BLE only.
-- Over Bluetooth, notifications are disabled on the Nova 2 Lite config channel: write to `0x865F`, wait ~60 ms, then read the reply from `0x865F`. Our transport subscribes to both characteristics anyway (harmless, helps other firmware) and prefers queued notifications or reads.
+- **BLE GCM roles (hardware logs + Android app research):** service `0x8650` has two vendor characteristics. Write commands to `0x865F` using **write without response** (`WRITE_TYPE_NO_RESPONSE`); writing with response returns `GATT Protocol Error: Write Not Permitted` (observed in a macOS debug log on GameSir-Nova Pro). Replies arrive as notifications on `0x8655` (some firmware also notifies on `0x865F`). Our transport enumerates the GATT table, logs properties, selects a writable characteristic/mode, retries the alternative mode on failure, subscribes to notifications on both, and falls back to reading whatever characteristic is readable.
+- **Android mode vs DS4 mode:** the controller only exposes the GCM settings service in Android mode (`GameSir-Nova Pro` on Super Nova, `GameSir-Nova 2 Lite_xxxx` on Nova 2 Lite). In DS4 mode it emulates a Sony DualShock 4 (`054C:05C4`/`09CC`), which carries input/rumble only. On macOS, pairing a GameSir BLE entry in System Settings connects it as a BLE HID device and it stops advertising, so the app's BLE scan finds nothing until that entry is disconnected/forgotten — use **Pair over Bluetooth** in the app for settings instead.
 
 **Write safety**
 

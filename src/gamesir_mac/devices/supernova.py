@@ -224,7 +224,7 @@ class SuperNovaSession(Session):
         return settings, blocks
 
     def schema(self) -> dict[str, Any]:
-        targets = [{"id": "Default", "label": "Default (itself)"}] + [
+        targets = [{"id": "Default", "label": "Default"}] + [
             {"id": name, "label": name} for name, _c in sn.REMAP_TARGETS
         ]
         zones = []
@@ -243,10 +243,7 @@ class SuperNovaSession(Session):
                     "id": "deadzones",
                     "title": "Stick & trigger dead zones",
                     "type": "fields",
-                    "note": (
-                        "Inner dead zones rescale the response curve exactly like GameSir Connect. "
-                        "End points are shown for reference and are read-only here."
-                    ),
+                    "note": "End points are read-only.",
                     "fields": [
                         {"path": "deadzones.left_stick", "label": "Left stick · inner", "type": "range", "min": 0, "max": 50, "suffix": "%"},
                         {"path": "deadzones.right_stick", "label": "Right stick · inner", "type": "range", "min": 0, "max": 50, "suffix": "%"},
@@ -264,7 +261,7 @@ class SuperNovaSession(Session):
                     "id": "vibration",
                     "title": "Vibration",
                     "type": "vibration",
-                    "note": "Strength is a percentage. The test pulse previews one strength on the pad's motors.",
+                    "note": "Percent strength.",
                     "fields": [
                         {"path": "vibration.left", "label": "Left grip", "type": "range", "min": 0, "max": 100, "suffix": "%"},
                         {"path": "vibration.right", "label": "Right grip", "type": "range", "min": 0, "max": 100, "suffix": "%"},
@@ -274,7 +271,7 @@ class SuperNovaSession(Session):
                     "id": "remap",
                     "title": "Button remapping",
                     "type": "remap",
-                    "note": "Maps a button to a single other gamepad button. Anything complex made in GameSir Connect is left untouched as “Custom”.",
+                    "note": "Single target per button.",
                     "sources": [{"id": name, "label": name} for name, _c in sn.REMAP_SOURCES],
                     "targets": targets,
                 },
@@ -292,7 +289,7 @@ class SuperNovaSession(Session):
                     "id": "light_colors",
                     "title": "Lighting colours",
                     "type": "colors",
-                    "note": "Colours are stored as HSV (hue 0–255, saturation and value 0–100).",
+                    "note": "HSV colours.",
                     "zones": zones,
                 },
             ]
