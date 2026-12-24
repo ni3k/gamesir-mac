@@ -195,7 +195,8 @@ function renderDeviceList() {
     const tags = [];
     if (isBtConnected) {
       tags.push(el('span', { class: 'tag tag-green', text: 'Connected' }));
-      tags.push(el('span', { class: 'tag tag-yellow', text: 'Input only' }));
+      if (d.settings_channel) tags.push(el('span', { class: 'tag tag-blue', text: 'Settings' }));
+      else tags.push(el('span', { class: 'tag tag-yellow', text: 'Input only' }));
     } else if (isGuideOnly) {
       tags.push(el('span', { class: 'tag tag-yellow', text: 'Guide only' }));
     } else if (d.config === 'full') {
@@ -809,10 +810,29 @@ function updateTester(root, st, res) {
 function unavailableHint() {
   const model = app.state ? app.state.info.model_id : (app.guideOnly ? app.guideOnly.device.model_id : '');
   const conn = app.state ? String(app.state.info.connection || '') : '';
+  if (app.guideOnly && app.guideOnly.device.settings_channel) {
+    return 'Live test works in DualShock 4 mode. Android mode is for settings.';
+  }
   if (model === 'supernova') return 'No live input on this connection. Connect in Bluetooth DualShock 4 mode to test.';
   if (model === 'nova2lite' && conn.includes('bluetooth')) return 'Live test works over USB/dongle or Bluetooth DualShock 4 mode.';
   if (app.guideOnly) return 'No live input found. Pair the controller and try again.';
   return 'No live input on this connection.';
+}
+
+async function connectSettingsForDevice(device) {
+  try {
+    toast('Connecting to Bluetooth settings…', 'info', 2200);
+    const res = await api('/api/bluetooth/connect', {
+      method: 'POST',
+      body: { name: device.bluetooth_name || '' },
+    });
+    applyStateResponse(res);
+    await loadDevices(true).catch(() => {});
+    toast('Connected over Bluetooth.', 'ok');
+  } catch (e) {
+    toast(e.message, 'error', 7000);
+    openBluetoothModal();
+  }
 }
 
 async function pollTest() {
@@ -950,14 +970,20 @@ function renderGuideOnly() {
   const testCard = el('div', { class: 'card test-card' });
   testCard.append(el('div', { class: 'card-head' },
     el('h3', { text: 'Test controller' }),
-    el('span', { class: 'badge', text: 'Input only' }),
+    el('span', { class: 'badge', text: 'Read only' }),
   ));
   const testerRoot = el('div', { class: 'tester-root' });
   testCard.append(testerRoot);
-  const actions = el('div', { class: 'test-actions' },
-    el('button', { class: 'btn btn-small btn-primary', text: 'Pair over Bluetooth', onclick: openBluetoothModal }),
-    isMac() ? el('button', { class: 'btn btn-small', text: 'Bluetooth settings', onclick: openBluetoothSettings }) : null,
-  );
+  const actions = el('div', { class: 'test-actions' });
+  if (device.settings_channel) {
+    actions.append(el('button', {
+      class: 'btn btn-small btn-primary', text: 'Connect settings',
+      onclick: () => connectSettingsForDevice(device),
+    }));
+  } else {
+    actions.append(el('button', { class: 'btn btn-small btn-primary', text: 'Pair over Bluetooth', onclick: openBluetoothModal }));
+  }
+  if (isMac()) actions.append(el('button', { class: 'btn btn-small', text: 'Bluetooth settings', onclick: openBluetoothSettings }));
   testCard.append(actions);
   root.append(testCard);
   attachLiveRoot(testerRoot);

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from . import debuglog, macos_bt, registry
@@ -34,6 +37,41 @@ class Manager:
         self._hid_available: bool | None = None
         self._ds4_monitor: Ds4InputMonitor | None = None
         self._ble_names: dict[str, str] = {}
+        self._ble_known: dict[str, str] = self._load_known_ble()
+
+    @staticmethod
+    def _ble_store_path() -> Path:
+        if sys.platform == "darwin":
+            base = Path.home() / "Library" / "Application Support" / "GameSirMac"
+        else:
+            base = Path.home() / ".cache" / "gamesir-mac"
+        return base / "ble_devices.json"
+
+    def _load_known_ble(self) -> dict[str, str]:
+        try:
+            raw = json.loads(self._ble_store_path().read_text())
+            if isinstance(raw, dict):
+                return {str(k): str(v) for k, v in raw.items() if k and v}
+        except Exception:
+            pass
+        return {}
+
+    def _remember_ble(self, name: str | None, address: str | None) -> None:
+        if not name or not address:
+            return
+        if self._ble_known.get(name) == address:
+            return
+        self._ble_known[name] = address
+        try:
+            path = self._ble_store_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(self._ble_known, indent=1, sort_keys=True))
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+        except Exception:
+            log.debug("Could not persist BLE address map", exc_info=True)
 
     # -- helpers -----------------------------------------------------------
 
@@ -332,13 +370,18 @@ class Manager:
         else:
             note = f"Connected over Bluetooth as “{name}” (input only). To edit settings, use Pair over Bluetooth (Home + A) or the 2.4 GHz dongle / USB-C."
         addr = bt.get("address") or ""
+        is_settings_channel = name == "GameSir-Nova Pro" or (
+            name.startswith("GameSir-Nova") and "_" in name
+        )
+        if is_settings_channel:
+            note = "Android mode connected via macOS. Click Connect settings to edit."
         return {
             "id": f"bt:{addr or name}",
             "session_id": f"bt:{addr or name}",
             "model_id": model_id,
             "model": model_name,
             "connection": "bluetooth",
-            "transport": "Bluetooth (connected via macOS)",
+            "transport": "Bluetooth",
             "identity": addr or name,
             "battery": bt.get("battery"),
             "charging": False,
@@ -349,6 +392,7 @@ class Manager:
             "demo": False,
             "note": note,
             "bluetooth_name": name,
+            "settings_channel": is_settings_channel,
         }
 
     def select(self, sid: str) -> dict[str, Any]:
@@ -472,16 +516,29 @@ class Manager:
             log.info("Bluetooth config scan returned %d device(s)", len(devices))
             for d in devices:
                 if d.get("address"):
-                    self._ble_names[str(d["address"])] = str(d.get("name") or "")
+                    addr = str(d["address"])
+                    name = str(d.get("name") or "")
+                    self._ble_names[addr] = name
+                    self._remember_ble(name, addr)
             return devices
         except Exception as exc:
             log.warning("Bluetooth config scan failed: %s", exc)
             raise DeviceError(str(exc)) from exc
 
-    def connect_bluetooth(self, address: str) -> dict[str, Any]:
+    def connect_bluetooth(self, address: str = "", name: str = "") -> dict[str, Any]:
         address = (address or "").strip()
+        name = (name or "").strip()
+        if not address and name:
+            address = self._ble_known.get(name, "")
+            if address:
+                self._ble_names[address] = name
+            log.info("Bluetooth connect by name %r -> remembered %r", name, address)
         if not address:
-            raise DeviceError("No Bluetooth address given")
+            raise DeviceError(
+                "No Bluetooth address remembered for this device. Disconnect it in "
+                "System Settings → Bluetooth, keep Android mode (Home + A), then click "
+                "Pair over Bluetooth and connect it from the scan list."
+            )
         sid = f"nova2lite:ble:{address}"
         with self._lock:
             if sid in self._sessions:
@@ -489,7 +546,7 @@ class Manager:
                 return self.state(sid)
         transport = None
         try:
-            log.info("Connecting to Bluetooth controller %s", address)
+            log.info("Connecting to Bluetooth controller %s (name=%r)", address, name or self._ble_names.get(address))
             transport = ble.BleGcmTransport(address)
             transport.open()
             session = Nova2LiteSession(
@@ -498,7 +555,7 @@ class Manager:
                 connection="bluetooth",
                 identity=address,
             )
-            device_name = self._ble_names.get(address)
+            device_name = name or self._ble_names.get(address)
             if device_name:
                 session.display_name = device_name
             session._open_info()
@@ -506,11 +563,19 @@ class Manager:
             log.exception("Bluetooth connect to %s failed", address)
             if transport is not None:
                 transport.close()
-            raise DeviceError(str(exc)) from exc
+            msg = str(exc)
+            if "Write Not Permitted" in msg or "write" in msg.lower():
+                msg += (
+                    " — if it is connected in System Settings → Bluetooth, disconnect/forget "
+                    "it there and connect it from Pair over Bluetooth instead."
+                )
+            raise DeviceError(msg) from exc
         with self._lock:
             self._sessions[sid] = session
             self._manual.add(sid)
             self._active_id = sid
+            if device_name:
+                self._remember_ble(device_name, address)
             log.info("Bluetooth controller %s connected and identified", address)
             return self.state(sid)
 

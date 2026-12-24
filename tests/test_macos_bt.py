@@ -136,6 +136,9 @@ class MacBluetoothParsingTests(unittest.TestCase):
         self.assertIn("input only", nova["note"].lower())
         sn = mgr._bt_device_item({"name": "GameSir-Nova Pro", "address": "bb", "battery": None})
         self.assertEqual(sn["model_id"], "supernova")
+        self.assertTrue(sn["settings_channel"])
+        self.assertIn("Connect settings", sn["note"])
+        self.assertFalse(generic.get("settings_channel", False))
         xbox = mgr._bt_device_item({"name": "Xbox Wireless Controller", "address": "cc", "battery": None})
         self.assertEqual(xbox["model_id"], "g7pro_xbox")
 

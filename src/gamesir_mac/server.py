@@ -324,7 +324,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, **m.switch_profile(slot)})
             elif path == "/api/bluetooth/connect":
                 address = str(data.get("address") or "")
-                self._json({"ok": True, **m.connect_bluetooth(address)})
+                name = str(data.get("name") or "")
+                self._json({"ok": True, **m.connect_bluetooth(address, name)})
             elif path == "/api/disconnect":
                 sid = str(data.get("id") or "")
                 self._json({"ok": True, "devices": m.disconnect_manual(sid)})
