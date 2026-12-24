@@ -50,6 +50,22 @@ SAMPLE = {
                     }
                 },
             ],
+            "device_not_connected": [
+                {
+                    "GameSir-Nova Pro": {
+                        "device_address": "A0:5A:59:BE:4A:92",
+                        "device_firmwareVersion": "01.0D",
+                        "device_productID": "0x100F",
+                        "device_vendorID": "0x3537",
+                    }
+                },
+                {
+                    "Wireless Controller": {
+                        "device_address": "66:77:88:99:AA:BB",
+                        "device_minorType": "Gamepad",
+                    }
+                },
+            ],
         }
     ]
 }
@@ -64,6 +80,37 @@ class MacBluetoothParsingTests(unittest.TestCase):
         self.assertEqual(by_name["Wireless Controller"]["battery"], 63)
         self.assertEqual(by_name["Wireless Controller"]["address"], "11:22:33:44:55:66")
         self.assertEqual(by_name["Pro Controller"]["battery"], 85)
+        # Paired-but-disconnected entries must never be reported as connected.
+        self.assertNotIn("GameSir-Nova Pro", by_name)
+        self.assertNotIn("66:77:88:99:AA:BB", [d["address"] for d in devices])
+
+    def test_real_log_shape_only_connected_dualshock(self):
+        # Shape from the macOS 27.3 debug log (GameSir-Nova Pro was in
+        # device_not_connected and must be ignored).
+        sample = {
+            "SPBluetoothDataType": [
+                {
+                    "device_connected": [
+                        {"DUALSHOCK 4 Wireless Controller": {
+                            "device_address": "A0:5A:5E:B1:4A:92",
+                            "device_minorType": "Gamepad",
+                            "device_productID": "0x05C4",
+                            "device_vendorID": "0x054C",
+                        }}
+                    ],
+                    "device_not_connected": [
+                        {"GameSir-Nova Pro": {
+                            "device_address": "A0:5A:59:BE:4A:92",
+                            "device_firmwareVersion": "01.0D",
+                            "device_productID": "0x100F",
+                            "device_vendorID": "0x3537",
+                        }}
+                    ],
+                }
+            ]
+        }
+        devices = parse_system_profiler(json.dumps(sample))
+        self.assertEqual([d["name"] for d in devices], ["DUALSHOCK 4 Wireless Controller"])
 
     def test_bad_json_and_empty_output(self):
         self.assertEqual(parse_system_profiler(""), [])

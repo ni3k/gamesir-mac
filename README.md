@@ -11,7 +11,7 @@ The app runs a tiny local web server on `127.0.0.1`, opens a control panel in yo
 | Controller | Connection | Status |
 |---|---|---|
 | **Super Nova** (T4NPro / “NovaPro”) | 2.4 GHz dongle (`3537:103E`) | **Full settings** — stick & trigger dead zones, button remapping, vibration + test pulse, lighting brightness/speed/effects and per-zone HSV colours, battery, verified writes, backup/restore |
-| Super Nova | USB-C (`100E` / DS4 `054C:09CC`) | Play + charging. Cable is input-only for configuration; settings stored on-board still apply |
+| Super Nova | USB-C (`100E` / DS4 `054C:09CC`) | Play + charging on macOS. GameSir Connect on Windows also lists a wired config mode (`0x100E`, usage page `0xFFFF`); macOS hasn't exposed that vendor channel in our tests yet. Settings stored on-board still apply |
 | Super Nova | Bluetooth (DS4 / Switch / Android identity) | Natively supported by macOS as DualShock 4 or Switch Pro Controller; macOS auto-reconnects once paired. Settings from the dongle follow the pad |
 | **Nova 2 Lite** (T4N2) | USB-C (`3537:100F`) or 2.4 GHz dongle (`3537:1098`) | **Full settings** — 10 dead zones, feature toggles, 19-button multi-target remap, vibration, Home light, quick triggers, live input view, backup/restore/factory reset |
 | Nova 2 Lite | Bluetooth LE config channel (`GameSir-Nova 2 Lite_xxxx`, GCM 0x8650) | **Full wireless config** — dead zones, features, L4/R4 remap, vibration, lighting, quick triggers, profile slot, auto-sleep, battery, backup/restore |
@@ -47,7 +47,7 @@ Diagnostics: `gamesir-mac --doctor` prints every GameSir USB HID collection and 
 
 - **Configure + play over the 2.4 GHz dongle:** set the rear switch to **2.4 GHz**, plug the receiver directly into the Mac, press **Home** to power on, wait for the link light, then open GameSir Mac. It appears automatically and every setting is editable.
 - **Play wirelessly with native macOS support:** set the switch to **Bluetooth**, press Home, then hold **Home + B** until channels 2–4 flash quickly for PC/Apple (DualShock 4) mode — or **Home + Y** for Switch mode. Connect “Wireless Controller” or “Pro Controller” in **System Settings → Bluetooth**. macOS reconnects it automatically later.
-- **USB-C cable:** a cold plug-in normally enumerates as a DualShock 4 (`054C:09CC`), which macOS reads natively. If it enumerates as XInput (`3537:100E`), macOS has no system driver; use Steam or Bluetooth. The cable is not a configuration channel for this model.
+- **USB-C cable:** a cold plug-in normally enumerates as a DualShock 4 (`054C:09CC`), which macOS reads natively. If it enumerates as XInput (`3537:100E`), macOS has no system driver; use Steam or Bluetooth. GameSir Connect's Windows table also lists a wired T4NPro config mode (PID `0x100E`, usage page `0xFFFF`), but macOS hasn't shown a configurable vendor HID collection for it in our captures yet — plug in USB-C and run `--debug` to check what your Mac enumerates.
 - Note: settings are stored on the controller, so changes made over the dongle carry over to Bluetooth and cable play.
 
 ### Nova 2 Lite
@@ -63,7 +63,7 @@ A controller paired in Bluetooth **DualShock 4 / Switch Pro / Xbox** mode is a n
 
 - GameSir Mac now lists Bluetooth-connected gamepads under **Controllers** with **Connected · Input only** and the relevant instructions. Click it to read how to configure that model.
 - **Nova 2 Lite:** configure over USB-C / 2.4 GHz dongle (green mode), or pair the separate BLE channel `GameSir-Nova 2 Lite_xxxx` in Android mode (`Home + A`, yellow flash) using **Pair over Bluetooth**.
-- **Super Nova:** configuration is only available over the 2.4 GHz dongle. Settings saved there stay on the controller and follow it into Bluetooth DS4/Switch play.
+- **Super Nova:** configuration is verified over the 2.4 GHz dongle (settings stay on the controller and follow it into Bluetooth DS4/Switch play). Its Bluetooth LE identity `GameSir-Nova Pro` is also picked up by **Pair over Bluetooth**; USB-C configuration depends on the wired vendor channel that macOS may or may not expose — use `--debug` if you want to investigate it.
 - If a USB-connected controller still doesn't appear, run `gamesir-mac --debug` and share the log file.
 
 ### Everything else
@@ -119,6 +119,8 @@ This writes a timestamped log file (default `~/Library/Logs/GameSirMac/debug-YYY
 Launch tokens and auth cookies are automatically redacted. The log may still contain your controller's MAC/Bluetooth address and local username in file paths, so review it before posting publicly.
 
 Reproduce the failure (e.g. pair the controller, open Pair over Bluetooth, click Connect, apply a setting), stop the app with `Ctrl+C`, then share the printed `.log` file. `gamesir-mac --debug --doctor` also saves a diagnostic snapshot useful for USB detection problems.
+
+Share the printed `.log` file directly, or use the private upload link provided separately (not included in this repository).
 
 ## Development and tests
 

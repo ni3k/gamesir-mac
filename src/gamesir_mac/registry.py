@@ -122,13 +122,19 @@ MODELS: tuple[ModelInfo, ...] = (
             "backup",
         ),
         notes=(
-            "Configuration works over the 2.4 GHz dongle (vendor HID channel "
-            "0xFFA0). The cable is input-only for configuration.",
+            "GameSir Mac configures the Super Nova over the 2.4 GHz dongle "
+            "(vendor HID channel 0xFFA0). On macOS no configurable vendor HID "
+            "collection has been observed over USB-C so far — the cable "
+            "enumerates as DualShock 4 or XInput.",
+            "GameSir Connect's Windows model table also lists a wired T4NPro "
+            "configuration mode (PID 0x100E, usage page 0xFFFF). Plugging the "
+            "pad in over USB-C with --debug will show what macOS exposes.",
             "The dongle's USB ID 0x103E is shared with the Tarantula Pro. "
             "GameSir Mac asks the pad which device it is (type 3 = Super Nova) "
             "before allowing any write.",
             "Over Bluetooth the pad emulates a DualShock 4 (PC/Apple mode) or "
-            "a Switch Pro Controller, both of which macOS supports natively.",
+            "a Switch Pro Controller, both of which macOS supports natively. "
+            "The BLE identity “GameSir-Nova Pro” is scanned by Pair over Bluetooth.",
         ),
         guide=_guide(
             dongle={
@@ -148,12 +154,12 @@ MODELS: tuple[ModelInfo, ...] = (
                 ),
             },
             wired={
-                "title": "USB-C cable — charging + play (no configuration)",
+                "title": "USB-C cable — charging + play (configuration not enabled on macOS yet)",
                 "steps": [
                     "Plug the controller into the MacBook with a data-capable USB-C cable.",
                     "A cold plug-in normally enumerates as a DualShock 4 (054C:09CC), which macOS supports natively as a gamepad.",
                     "If it enumerates as XInput (3537:100E), macOS has no driver; open the game through Steam, or switch to Bluetooth DS4/Switch mode.",
-                    "Settings cannot be changed over the cable — plug in the 2.4 GHz receiver to configure.",
+                    "GameSir Connect on Windows also exposes a wired T4NPro config mode (PID 0x100E, usage page 0xFFFF), but macOS does not show a vendor HID channel here in our tests yet. Use the 2.4 GHz receiver to configure, and run --debug with USB-C plugged in if you want to help investigate.",
                 ],
                 "names": ["Wireless Controller", "3537:100E", "054C:09CC"],
                 "mac_notes": "The controller stores settings on-board, so changes made over the dongle apply in cable and Bluetooth modes too.",

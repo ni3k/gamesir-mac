@@ -333,8 +333,10 @@ class Manager:
         elif model_id == "supernova":
             note = (
                 "Connected over Bluetooth as a native macOS gamepad (input only). "
-                "GameSir Mac can configure a Super Nova over its 2.4 GHz dongle; "
-                "settings saved there stay on the controller."
+                "GameSir Mac configures a Super Nova over its 2.4 GHz dongle; "
+                "settings saved there stay on the controller. For wireless "
+                "configuration, try “Pair over Bluetooth” and connect the "
+                "GameSir-Nova Pro BLE channel."
             )
         else:
             note = (

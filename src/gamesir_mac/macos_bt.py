@@ -50,18 +50,35 @@ def _battery_from(entry: dict[str, Any]) -> int | None:
     return None
 
 
-def _walk(node: Any, out: list[tuple[str, dict[str, Any]]]) -> None:
+def _walk(
+    node: Any,
+    out: list[tuple[str, dict[str, Any]]],
+    *,
+    connected_section: bool = False,
+) -> None:
+    """Collect device entries, tracking whether they are in a connected section.
+
+    macOS puts paired-but-disconnected devices under ``device_not_connected``
+    and they carry no ``device_connected`` field at all -- so the section name
+    is the source of truth, not a per-entry flag.
+    """
     if isinstance(node, dict):
         for key, val in node.items():
+            if key == "device_connected":
+                _walk(val, out, connected_section=True)
+                continue
+            if key in ("device_not_connected", "device_paired"):
+                continue
             if isinstance(val, dict) and (
                 "device_address" in val or "device_connected" in val or "device_title" in val
             ):
-                out.append((str(key), val))
-            else:
-                _walk(val, out)
+                if connected_section or _is_true(val.get("device_connected", False)):
+                    out.append((str(key), val))
+                continue
+            _walk(val, out, connected_section=connected_section)
     elif isinstance(node, list):
         for item in node:
-            _walk(item, out)
+            _walk(item, out, connected_section=connected_section)
 
 
 def parse_system_profiler(text: str) -> list[dict[str, Any]]:

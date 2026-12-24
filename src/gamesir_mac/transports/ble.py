@@ -85,6 +85,13 @@ def scan_gcm(timeout: float = 6.0) -> list[dict[str, Any]]:
     return asyncio.run(_scan_async(timeout))
 
 
+def _short_uuid(uuid: Any) -> str:
+    s = str(uuid).lower()
+    if s.startswith("0000") and s.endswith("-0000-1000-8000-00805f9b34fb") and len(s) == 36:
+        return s[4:8]
+    return s
+
+
 class BleGcmTransport:
     """Synchronous facade over a bleak client on a private event-loop thread."""
 
@@ -96,32 +103,135 @@ class BleGcmTransport:
         self._thread.start()
         self._client: Any = None
         self._lock = asyncio.Lock()
-        self._notify_queue: asyncio.Queue[bytes] = asyncio.Queue()
+        self._notify_queue: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
         self.closed = False
+        self._write_candidates: list[tuple[str, bool]] = []
+        self._write_pref: int = 0
+        self._read_chars: list[str] = []
+        self._notify_chars: list[str] = []
 
     def _run(self, coro: Any, timeout: float = 20.0) -> Any:
         fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
         return fut.result(timeout=timeout)
 
-    def _on_notify(self, _sender: Any, data: bytearray) -> None:
+    def _on_notify(self, sender: Any, data: bytearray) -> None:
         try:
-            self._notify_queue.put_nowait(bytes(data))
+            uuid = str(getattr(sender, "uuid", sender))
+            self._notify_queue.put_nowait((uuid, bytes(data)))
         except Exception:
             pass
+
+    async def _discover_gatt(self) -> None:
+        """Log the GATT table and choose writable/readable/notify chars."""
+        write_candidates: list[tuple[str, bool]] = []
+        read_chars: list[str] = []
+        notify_chars: list[str] = []
+        seen_write: set[tuple[str, bool]] = set()
+        try:
+            services = list(self._client.services)
+        except Exception:
+            services = []
+            log.exception("Could not read GATT service table")
+        log.info("GATT table of %s (%d service(s)):", self.address, len(services))
+        for service in services:
+            suuid = str(getattr(service, "uuid", "?"))
+            log.info("  service %s (%s)", suuid, _short_uuid(suuid))
+            try:
+                chars = list(getattr(service, "characteristics", []) or [])
+            except Exception:
+                chars = []
+            for char in chars:
+                cuuid = str(getattr(char, "uuid", "?"))
+                props = list(getattr(char, "properties", []) or [])
+                log.info(
+                    "    char %s (%s) props=%s handle=%s desc=%r",
+                    cuuid,
+                    _short_uuid(cuuid),
+                    props,
+                    getattr(char, "handle", None),
+                    getattr(char, "description", None),
+                )
+                short = _short_uuid(cuuid)
+                is_cmd = short in ("865f", "8655") or cuuid in (COMMAND_UUID, DATA_UUID)
+                if not is_cmd:
+                    continue
+                if "write" in props and (cuuid, True) not in seen_write:
+                    seen_write.add((cuuid, True))
+                    write_candidates.append((cuuid, True))
+                if "write-without-response" in props and (cuuid, False) not in seen_write:
+                    seen_write.add((cuuid, False))
+                    write_candidates.append((cuuid, False))
+                if "read" in props:
+                    read_chars.append(cuuid)
+                if "notify" in props or "indicate" in props:
+                    notify_chars.append(cuuid)
+        # Prefer 0x865F (command) with response, then without response, then 0x8655.
+        def rank(item: tuple[str, bool]) -> tuple[int, int]:
+            uuid, resp = item
+            short = _short_uuid(uuid)
+            return (0 if short == "865f" else 1, 0 if resp else 1)
+
+        write_candidates.sort(key=rank)
+        read_chars.sort(key=lambda u: 0 if _short_uuid(u) == "865f" else 1)
+        notify_chars.sort(key=lambda u: 0 if _short_uuid(u) == "865f" else 1)
+        self._write_candidates = write_candidates
+        self._write_pref = 0
+        self._read_chars = read_chars
+        self._notify_chars = notify_chars
+        log.info(
+            "BLE GATT choice: write=%s read=%s notify=%s",
+            [( _short_uuid(u), "response" if resp else "no-response") for u, resp in write_candidates],
+            [_short_uuid(u) for u in read_chars],
+            [_short_uuid(u) for u in notify_chars],
+        )
+        # Subscribe to both known characteristics (or any notifying 865x char).
+        for uuid in notify_chars or [COMMAND_UUID, DATA_UUID]:
+            try:
+                await self._client.start_notify(uuid, self._on_notify)
+                log.debug("BLE notifications enabled on %s", uuid)
+            except Exception as exc:
+                log.debug("BLE could not enable notifications on %s: %s", uuid, exc)
 
     async def _connect_async(self) -> None:
         bleak = _bleak()
         self._client = bleak.BleakClient(self.address, timeout=self.timeout)
         await self._client.connect()
         log.info("BLE connected to %s", self.address)
-        for uuid in (COMMAND_UUID, DATA_UUID):
+        await self._discover_gatt()
+
+    async def _write_payload(self, payload: bytes) -> str:
+        if not self._write_candidates:
+            # No properties found: retain the historical default.
+            await self._client.write_gatt_char(COMMAND_UUID, payload, response=True)
+            return COMMAND_UUID
+        order = list(range(len(self._write_candidates)))
+        if self._write_pref in order:
+            order.remove(self._write_pref)
+            order.insert(0, self._write_pref)
+        errors: list[str] = []
+        for idx in order:
+            uuid, use_response = self._write_candidates[idx]
             try:
-                await self._client.start_notify(
-                    uuid, self._on_notify if uuid == COMMAND_UUID else (lambda *_: None)
+                await self._client.write_gatt_char(uuid, payload, response=use_response)
+                if idx != self._write_pref:
+                    log.info(
+                        "BLE write works on %s (%s); switching from previous choice",
+                        _short_uuid(uuid),
+                        "response" if use_response else "no-response",
+                    )
+                self._write_pref = idx
+                log.debug(
+                    "-> ble %s %s (%s)",
+                    _short_uuid(uuid),
+                    debuglog.frame_hex(payload),
+                    "response" if use_response else "no-response",
                 )
-                log.debug("BLE notifications enabled on %s", uuid)
+                return uuid
             except Exception as exc:
-                log.debug("BLE could not enable notifications on %s: %s", uuid, exc)
+                errors.append(f"{_short_uuid(uuid)}/{'response' if use_response else 'no-response'}: {exc}")
+                log.debug("BLE write attempt failed (%s)", errors[-1])
+        log.warning("BLE write failed on all writable characteristics: %s", "; ".join(errors))
+        raise BleError("BLE write failed: " + "; ".join(errors))
 
     def open(self) -> "BleGcmTransport":
         log.info("BLE connecting to %s", self.address)
@@ -155,36 +265,54 @@ class BleGcmTransport:
 
     async def _write_read(self, payload: bytes, accept, attempts: int = READ_ATTEMPTS) -> bytes:
         async with self._lock:
-            log.debug("-> ble 865F %s", debuglog.frame_hex(payload))
+            # Drop stale notifications from earlier exchanges before writing.
+            while not self._notify_queue.empty():
+                try:
+                    self._notify_queue.get_nowait()
+                except Exception:
+                    break
             try:
-                await self._client.write_gatt_char(COMMAND_UUID, payload, response=True)
+                await self._write_payload(payload)
             except Exception as exc:
+                if isinstance(exc, BleError):
+                    raise
                 log.warning("BLE write failed: %s", exc)
                 raise BleError(f"BLE write failed: {exc}") from exc
             last = b""
+            last_from = ""
             last_read_exc: Exception | None = None
             for _ in range(attempts):
                 await asyncio.sleep(READ_DELAY)
-                # Prefer a queued notification, then a read of 0x865F.
-                try:
-                    if not self._notify_queue.empty():
-                        last = self._notify_queue.get_nowait()
-                except Exception:
-                    pass
-                if not last or not accept(last):
+                # Prefer queued notifications, then read from readable characteristic(s).
+                while not self._notify_queue.empty():
                     try:
-                        last = bytes(await self._client.read_gatt_char(COMMAND_UUID))
+                        n_uuid, n_data = self._notify_queue.get_nowait()
+                    except Exception:
+                        break
+                    log.debug("<- ble notify %s %s", _short_uuid(n_uuid), debuglog.frame_hex(n_data))
+                    if accept(n_data):
+                        return n_data
+                    last, last_from = n_data, f"notify {_short_uuid(n_uuid)}"
+                for ruuid in (self._read_chars or [COMMAND_UUID]):
+                    try:
+                        candidate = bytes(await self._client.read_gatt_char(ruuid))
                         last_read_exc = None
                     except Exception as exc:
                         last_read_exc = exc
-                if accept(last):
-                    log.debug("<- ble 865F %s", debuglog.frame_hex(last))
+                        continue
+                    if candidate:
+                        log.debug("<- ble read %s %s", _short_uuid(ruuid), debuglog.frame_hex(candidate))
+                        if accept(candidate):
+                            return candidate
+                        last, last_from = candidate, f"read {_short_uuid(ruuid)}"
+                if last and accept(last):
                     return last
             log.warning(
-                "BLE no valid reply to %s after %d attempts (last=%s, read_error=%s)",
+                "BLE no valid reply to %s after %d attempts (last=%s from %s, read_error=%s)",
                 debuglog.frame_hex(payload),
                 attempts,
                 debuglog.frame_hex(last),
+                last_from or "nothing",
                 last_read_exc,
             )
             raise BleError(
@@ -209,7 +337,7 @@ class BleGcmTransport:
     def write_raw(self, payload: bytes) -> None:
         async def _write() -> None:
             async with self._lock:
-                await self._client.write_gatt_char(COMMAND_UUID, bytes(payload), response=True)
+                await self._write_payload(bytes(payload))
 
         self._run(_write(), timeout=5.0)
 

@@ -1019,7 +1019,10 @@ function renderBackup() {
     )));
     const pathEl = el('p', { class: 'hint', style: 'margin-bottom:10px;overflow-wrap:anywhere', text: `File: ${app.debugLogPath || '(unknown path)'}` });
     debugCard.append(pathEl);
-    debugCard.append(el('button', { class: 'btn', text: 'Download debug log', onclick: downloadDebugLog }));
+    const debugActions = el('div', { class: 'profile-actions' },
+      el('button', { class: 'btn', text: 'Download debug log', onclick: downloadDebugLog }),
+    );
+    debugCard.append(debugActions);
     root.append(debugCard);
   }
 

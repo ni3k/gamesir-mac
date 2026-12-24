@@ -4,7 +4,7 @@ GameSir's USB vendor ID is `0x3537` (except Bluetooth/cable identities that emul
 
 | Model | Family / Connect name | USB PIDs | Config channel | This app |
 |---|---|---|---|---|
-| **Super Nova** | T4NPro / “NovaPro” | Wired `0x100E`; 2.4 GHz dongle `0x103E` (shared with Tarantula Pro); cold cable / DS4 mode `054C:09CC` | Dongle vendor page `0xFFA0`, reports `0x07`/`0x06` | **Full settings** over dongle; cable input-only; Bluetooth native DS4/Switch |
+| **Super Nova** | T4NPro / “NovaPro” | Wired `0x100E`; 2.4 GHz dongle `0x103E` (shared with Tarantula Pro); cold cable / DS4 mode `054C:09CC` | Dongle vendor page `0xFFA0`, reports `0x07`/`0x06`; BLE `GameSir-Nova Pro` scanned via GCM 0x8650 | **Full settings** over dongle (verified); Bluetooth native DS4/Switch; USB-C wired config exists in GameSir's Windows table (usage page `0xFFFF`) but not exposed on macOS in our captures yet |
 | **Nova 2 Lite** | T4N2 | Wired `0x100F`; dongle `0x1098`; idle dongle `0x2106` | USB/dongle vendor page `0xFF7A`; BLE GCM `0x8650` (`GameSir-Nova 2 Lite_xxxx`) | **Full settings** over USB/dongle, plus BLE config; live input over USB/dongle |
 | Nova Lite (original) | T4N lite | — | unknown | Guide only (do not cross-flash with Nova 2 Lite) |
 | Nova Vision | N2S | `0x1141` wired, `0x10BD` dongle | vendor DLL (N2S_Execute) | Guide only |
@@ -29,7 +29,7 @@ GameSir's USB vendor ID is `0x3537` (except Bluetooth/cable identities that emul
 | Bluetooth Switch | Hold Home + Y | “Pro Controller” — native |
 | Bluetooth Android | Hold Home + A | “GameSir-Nova Pro” |
 | USB-C cold plug | Plug in | Usually DualShock 4 `054C:09CC` — native |
-| USB-C when already on in Xbox mode | Plug in while linked | `3537:100E` XInput, no config collection |
+| USB-C when already on in Xbox mode | Plug in while linked | `3537:100E` XInput on Linux/macOS (Windows GameSir Connect lists a wired config mode here) |
 
 ### Nova 2 Lite
 

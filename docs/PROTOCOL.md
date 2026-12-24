@@ -48,7 +48,7 @@ No GameSir source code, firmware or assets are redistributed. The app re-impleme
 
 | Setup | VID:PID | Notes |
 |---|---|---|
-| Wired (Xbox/XInput mode) | `3537:100E` | Input-only, no vendor config collection |
+| Wired (Xbox/XInput mode) | `3537:100E` | GameSir Connect's Windows table lists this as a config mode (usage page `0xFFFF`), but Linux/macOS captures so far show only XInput, no vendor HID collection |
 | Cold wired plug / DS4 emulation | `054C:09CC` | Standard DualShock 4 HID; native on macOS |
 | 2.4 GHz dongle (PC mode) | `3537:103E` | **Shared with Tarantula Pro**; dongle names itself “GameSir-Dongle” |
 
