@@ -57,7 +57,10 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self.server, "verbose", False):
             super().log_message(fmt, *args)
         if self.ctx.debug:
-            _log.debug("http %s", debuglog.redact(fmt % args))
+            line = fmt % args
+            if any(q in line for q in ("/api/test-live", "/api/devices", "/api/live")):
+                return
+            _log.debug("http %s", debuglog.redact(line))
 
     # -- response helpers --------------------------------------------------
 
@@ -124,8 +127,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             self._error("Invalid Host header", 403)
             return
-        debuglog.log_request("GET", self.path, [self.ctx.token])
         parsed = urlparse(self.path)
+        if parsed.path not in ("/api/test-live", "/api/devices", "/api/live"):
+            debuglog.log_request("GET", self.path, [self.ctx.token])
         path = parsed.path
         qs = parse_qs(parsed.query)
         if path.startswith("/api/"):

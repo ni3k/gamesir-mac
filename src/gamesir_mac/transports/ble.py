@@ -44,7 +44,6 @@ def is_gcm_config_name(name: str | None) -> bool:
 async def _scan_async(timeout: float) -> list[dict[str, Any]]:
     bleak = _bleak()
     log.info("BLE scan started (timeout %.1fs)", timeout)
-    debuglog.bluetooth_snapshot("during BLE scan")
     try:
         try:
             found = await bleak.BleakScanner.discover(timeout=timeout, return_adv=True)
@@ -109,6 +108,9 @@ class BleGcmTransport:
         self._write_pref: int = 0
         self._read_chars: list[str] = []
         self._notify_chars: list[str] = []
+        self.last_state: bytes | None = None
+        self._state_log_count = 0
+        self.device_info: dict[str, str] = {}
 
     def _run(self, coro: Any, timeout: float = 20.0) -> Any:
         fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
@@ -116,8 +118,18 @@ class BleGcmTransport:
 
     def _on_notify(self, sender: Any, data: bytearray) -> None:
         try:
+            raw = bytes(data)
+            if raw and raw[0] == 0xF4:
+                self.last_state = raw
+                self._state_log_count += 1
+                if self._state_log_count <= 3 or self._state_log_count % 120 == 0:
+                    log.debug("<- ble state #%d %s", self._state_log_count, debuglog.frame_hex(raw))
+                return
             uuid = str(getattr(sender, "uuid", sender))
-            self._notify_queue.put_nowait((uuid, bytes(data)))
+            self._other_notify_count = getattr(self, "_other_notify_count", 0) + 1
+            if self._other_notify_count <= 12 or self._other_notify_count % 200 == 0:
+                log.debug("<- ble notify %s %s", _short_uuid(uuid), debuglog.frame_hex(raw))
+            self._notify_queue.put_nowait((uuid, raw))
         except Exception:
             pass
 
@@ -184,6 +196,25 @@ class BleGcmTransport:
             [_short_uuid(u) for u in read_chars],
             [_short_uuid(u) for u in notify_chars],
         )
+        # Read standard Device Information service strings when present.
+        for service in services:
+            for char in list(getattr(service, "characteristics", []) or []):
+                cuuid = str(getattr(char, "uuid", "?"))
+                short = _short_uuid(cuuid)
+                props = list(getattr(char, "properties", []) or [])
+                if short not in ("2a26", "2a29", "2a50") or "read" not in props:
+                    continue
+                try:
+                    raw = bytes(await self._client.read_gatt_char(cuuid))
+                    if short == "2a26":
+                        self.device_info["firmware"] = raw.decode("utf-8", "replace").strip("\x00 ")
+                    elif short == "2a29":
+                        self.device_info["manufacturer"] = raw.decode("utf-8", "replace").strip("\x00 ")
+                    else:
+                        self.device_info["pnp"] = raw.hex(" ")
+                    log.info("BLE device info %s = %r", short, raw)
+                except Exception as exc:
+                    log.debug("BLE could not read device info %s: %s", short, exc)
         # Subscribe to both known characteristics (or any notifying 865x char).
         for uuid in notify_chars or [COMMAND_UUID, DATA_UUID]:
             try:
@@ -342,4 +373,4 @@ class BleGcmTransport:
         self._run(_write(), timeout=5.0)
 
     def poll_state(self) -> bytes | None:
-        return None
+        return self.last_state

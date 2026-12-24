@@ -122,7 +122,7 @@ MODELS: tuple[ModelInfo, ...] = (
             "backup",
         ),
         notes=(
-            "Configure over the 2.4 GHz dongle, or try Bluetooth Android mode via Pair over Bluetooth.",
+            "Settings: 2.4 GHz dongle, or Bluetooth Android mode (GameSir-Nova Pro via Pair over Bluetooth).",
             "0x103E dongle ID is shared with Tarantula Pro; the app verifies the device before writing.",
         ),
         guide=_guide(

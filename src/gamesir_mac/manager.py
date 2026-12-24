@@ -139,12 +139,19 @@ class Manager:
             self._add_warning(f"USB scan failed: {exc}")
             return
 
-        log.debug(
-            "USB scan: supernova_candidates=%s nova2lite_candidates=%s hid_entries=%d",
-            [d.get("path_str") for d in supernova_entries],
-            [(d.get("product_id"), d.get("path_str")) for d in nova_entries],
+        scan_sig = (
+            tuple(d.get("path_str") for d in supernova_entries),
+            tuple((d.get("product_id"), d.get("path_str")) for d in nova_entries),
             len(all_hid),
         )
+        if scan_sig != getattr(self, "_last_scan_sig", None):
+            self._last_scan_sig = scan_sig
+            log.debug(
+                "USB scan: supernova_candidates=%s nova2lite_candidates=%s hid_entries=%d",
+                [d.get("path_str") for d in supernova_entries],
+                [(d.get("product_id"), d.get("path_str")) for d in nova_entries],
+                len(all_hid),
+            )
         present: set[str] = set()
         # Super Nova dongle (shared PID 0x103E: ask the device who it is).
         # The dongle exposes several HID collections; try them until the
@@ -249,7 +256,15 @@ class Manager:
         for entry in all_hid:
             vid = int(entry.get("vendor_id", 0))
             pid = int(entry.get("product_id", 0))
+            usage_page = entry.get("usage_page")
             if vid != hid_usb.VID:
+                continue
+            # Bluetooth HID identities (e.g. GameSir-Nova Pro in Android mode)
+            # show up in hidapi on macOS with a non-USB usage page; they are
+            # handled through the Bluetooth/GCM path, not as USB devices.
+            if usage_page == 13:
+                continue
+            if pid == 0x100F and usage_page not in (0xFF7A, None, 0):
                 continue
             candidates = registry.find_models_for_pid(pid)
             if not candidates:
@@ -260,7 +275,7 @@ class Manager:
             ):
                 continue
             if model.id == "nova2lite" and any(
-                s for s in self._sessions if s.startswith("nova2lite:usb:")
+                s for s in self._sessions if s.startswith("nova2lite:")
             ):
                 continue
             key = model.id
@@ -327,6 +342,8 @@ class Manager:
             if not self._demo and sys.platform == "darwin":
                 try:
                     for bt in macos_bt.connected_bluetooth_gamepads():
+                        if self._has_ble_session_for(bt.get("name")):
+                            continue
                         items.append(self._bt_device_item(bt))
                 except Exception:
                     log.exception("Could not read macOS Bluetooth gamepads")
@@ -352,6 +369,19 @@ class Manager:
                     }
                 )
             return items
+
+    def _has_ble_session_for(self, name: str | None) -> bool:
+        if not name:
+            return False
+        for sid, sess in self._sessions.items():
+            if not sid.startswith("nova2lite:ble:"):
+                continue
+            if getattr(sess, "display_name", None) == name:
+                return True
+            ident = getattr(sess, "identity", "")
+            if self._ble_names.get(ident) == name:
+                return True
+        return False
 
     def _bt_device_item(self, bt: dict[str, Any]) -> dict[str, Any]:
         name = bt.get("name") or "Bluetooth gamepad"

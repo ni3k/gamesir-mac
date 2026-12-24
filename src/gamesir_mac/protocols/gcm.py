@@ -106,6 +106,7 @@ class BasicInfo:
     production_date: str
     gcm_version: str
     battery_raw: int = 0
+    raw: bytes = b""
 
     @property
     def charging(self) -> bool:
@@ -139,6 +140,7 @@ def basic_info_parse(reply: bytes) -> BasicInfo:
         production_date=f"{r[13] | (r[14] << 8)}/{r[15]:02d}/{r[16]:02d}",
         gcm_version=f"{r[18]}.{r[17]}",
         battery_raw=r[19] if len(r) > 19 else 0,
+        raw=r,
     )
 
 
@@ -537,6 +539,72 @@ def light_parse(request: bytes, reply: bytes) -> ButtonLight:
         effect=r[8],
         rate=r[9] if len(r) == 11 else None,
     )
+
+
+# --- lighting V2 strip (Super Nova / T4nPro over GCM) -------------------------
+# From the GameSir Android app (T4nProDevCfg uses LightingCfgV2 strip):
+#   query: 05 04 13 00 ... 00 <sum>                 (19 bytes)
+#   set:   05 04 10 01 Lh Ls Lv Ch Cs Cv Rh Rs Rv effect speed <sum>  (16 bytes)
+# Colours are HSB bytes: hue 0-255 (0-360 deg), saturation/value 0-100.
+# Effects: 1 solid, 2 breathe, 3 flow, 4 rainbow, 5 radar, 255 off.
+
+LIGHT_V2_STRIP_SUBTYPE = 0x04
+LIGHT_EFFECT_SOLID = 1
+LIGHT_EFFECT_BREATHE = 2
+LIGHT_EFFECT_FLOW = 3
+LIGHT_EFFECT_RAINBOW = 4
+LIGHT_EFFECT_RADAR = 5
+LIGHT_EFFECT_OFF = 255
+
+
+def light_v2_strip_query() -> bytes:
+    frame = bytearray(19)
+    frame[0] = CMD_LIGHTING
+    frame[1] = LIGHT_V2_STRIP_SUBTYPE
+    frame[2] = 19
+    frame[18] = checksum(frame[:18])
+    return bytes(frame)
+
+
+def light_v2_strip_set(left: tuple[int, int, int], center: tuple[int, int, int],
+                       right: tuple[int, int, int], effect: int, speed: int) -> bytes:
+    for name, col in (("left", left), ("center", center), ("right", right)):
+        if len(col) != 3:
+            raise ValueError(f"{name} colour must be 3 bytes")
+        h, s, v = (int(x) for x in col)
+        if not (0 <= h <= 255 and 0 <= s <= 100 and 0 <= v <= 100):
+            raise ValueError(f"{name} colour out of range")
+    if not 0 <= int(effect) <= 255:
+        raise ValueError("effect out of range")
+    if not 0 <= int(speed) <= 100:
+        raise ValueError("speed out of range")
+    frame = bytearray(16)
+    frame[0] = CMD_LIGHTING
+    frame[1] = LIGHT_V2_STRIP_SUBTYPE
+    frame[2] = 16
+    frame[3] = 1
+    frame[4:7] = bytes(int(x) for x in left)
+    frame[7:10] = bytes(int(x) for x in center)
+    frame[10:13] = bytes(int(x) for x in right)
+    frame[13] = int(effect)
+    frame[14] = int(speed)
+    frame[15] = checksum(frame[:15])
+    return bytes(frame)
+
+
+def light_v2_strip_parse(reply: bytes) -> dict:
+    r = bytes(reply)
+    if len(r) < 15 or r[0] != CMD_LIGHTING or r[1] != LIGHT_V2_STRIP_SUBTYPE:
+        raise ProtocolError("not a V2 strip lighting reply")
+    if r[-1] != checksum(r[:-1]):
+        raise ProtocolError("lighting reply checksum mismatch")
+    return {
+        "left": (r[4], r[5], r[6]),
+        "center": (r[7], r[8], r[9]),
+        "right": (r[10], r[11], r[12]),
+        "effect": r[13],
+        "speed": r[14],
+    }
 
 
 # --- state report (0xF4) -----------------------------------------------------

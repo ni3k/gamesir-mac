@@ -12,7 +12,7 @@ The app runs a tiny local web server on `127.0.0.1`, opens a control panel in yo
 |---|---|---|
 | **Super Nova** (T4NPro / “NovaPro”) | 2.4 GHz dongle (`3537:103E`) | **Full settings** — stick & trigger dead zones, button remapping, vibration + test pulse, lighting brightness/speed/effects and per-zone HSV colours, battery, verified writes, backup/restore |
 | Super Nova | USB-C (`100E` / DS4 `054C:09CC`) | Play + charging on macOS. GameSir Connect on Windows also lists a wired config mode (`0x100E`, usage page `0xFFFF`); macOS hasn't exposed that vendor channel in our tests yet. Settings stored on-board still apply |
-| Super Nova | Bluetooth (DS4 / Switch / Android identity) | Natively supported by macOS as DualShock 4 or Switch Pro Controller; macOS auto-reconnects once paired. Settings from the dongle follow the pad |
+| Super Nova | Bluetooth | **DS4/Switch modes** are native macOS gamepads (input + test only). **Android mode** (`GameSir-Nova Pro`, hold Home + A) exposes the GCM settings channel via **Pair over Bluetooth** (dead zones, features, vibration, remaps, strip lighting, auto-sleep). Settings from the dongle follow the pad |
 | **Nova 2 Lite** (T4N2) | USB-C (`3537:100F`) or 2.4 GHz dongle (`3537:1098`) | **Full settings** — 10 dead zones, feature toggles, 19-button multi-target remap, vibration, Home light, quick triggers, live input view, backup/restore/factory reset |
 | Nova 2 Lite | Bluetooth LE config channel (`GameSir-Nova 2 Lite_xxxx`, GCM 0x8650) | **Full wireless config** — dead zones, features, L4/R4 remap, vibration, lighting, quick triggers, profile slot, auto-sleep, battery, backup/restore |
 | Nova 2 Lite | USB/dongle green (Xbox) mode | Configuration works; for native macOS games switch to blue (DualShock 4) or red (Switch) mode, or run through Steam |
@@ -63,7 +63,7 @@ A controller paired in Bluetooth **DualShock 4 / Switch Pro / Xbox** mode is a n
 
 - GameSir Mac now lists Bluetooth-connected gamepads under **Controllers** with **Connected · Input only** and the relevant instructions. Click it to read how to configure that model.
 - **Nova 2 Lite:** configure over USB-C / 2.4 GHz dongle (green mode), or pair the separate BLE channel `GameSir-Nova 2 Lite_xxxx` in Android mode (`Home + A`, yellow flash) using **Pair over Bluetooth**.
-- **Super Nova:** configuration is verified over the 2.4 GHz dongle (settings stay on the controller and follow it into Bluetooth DS4/Switch play). Its Bluetooth LE identity `GameSir-Nova Pro` is also picked up by **Pair over Bluetooth**; USB-C configuration depends on the wired vendor channel that macOS may or may not expose — use `--debug` if you want to investigate it.
+- **Super Nova:** configure over the 2.4 GHz dongle or Bluetooth Android mode (`GameSir-Nova Pro`, hold Home + A, connect via **Pair over Bluetooth** — don't pair it in System Settings first). DS4/Switch modes are input-only; use **Test** in DS4 mode. USB-C configuration depends on the wired vendor channel that macOS may or may not expose.
 - If a USB-connected controller still doesn't appear, run `gamesir-mac --debug` and share the log file.
 
 ### Everything else
@@ -129,7 +129,7 @@ cd gamesir-mac
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-The suite has ~45 tests covering GCM framing, Super Nova capture-backed byte layouts (including GameSir Connect capture cases), read-back verification and rollback, backups, both simulators, the registry and the HTTP server/UI assets. No hardware is needed. The JavaScript is dependency-free; run `node --check src/gamesir_mac/web/app.js` for a syntax check.
+The suite has ~65 tests covering GCM framing, Super Nova capture-backed byte layouts (including GameSir Connect capture cases), read-back verification and rollback, backups, both simulators, the registry and the HTTP server/UI assets. No hardware is needed. The JavaScript is dependency-free; run `node --check src/gamesir_mac/web/app.js` for a syntax check.
 
 To work on the UI without installing: `PYTHONPATH=src python3 -m gamesir_mac.cli --demo`.
 

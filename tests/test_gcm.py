@@ -98,6 +98,24 @@ class GcmFrameTests(unittest.TestCase):
         kb = gcm.mapping_parse(req, gcm.seal(bytes([0x1F, 0, 1, 0x04, 0x01, 0])))
         self.assertEqual(kb.kind, "keyboard")
 
+    def test_light_v2_strip_frames(self):
+        q = gcm.light_v2_strip_query()
+        self.assertEqual(len(q), 19)
+        self.assertEqual(q.hex(" "), "05 04 13 " + "00 " * 15 + "1c")
+        f = gcm.light_v2_strip_set((170, 100, 50), (0, 0, 0), (0, 0, 0), 3, 50)
+        self.assertEqual(len(f), 16)
+        self.assertEqual(f[:4], bytes([5, 4, 16, 1]))
+        self.assertEqual(f.hex(" "), "05 04 10 01 aa 64 32 00 00 00 00 00 00 03 32 8f")
+        reply = bytearray(16)
+        reply[0:4] = bytes([5, 4, 16, 0])
+        reply[7:10] = bytes([170, 100, 50])
+        reply[13] = 3
+        reply[14] = 50
+        reply[15] = gcm.checksum(reply[:15])
+        parsed = gcm.light_v2_strip_parse(bytes(reply))
+        self.assertEqual(parsed["center"], (170, 100, 50))
+        self.assertEqual((parsed["effect"], parsed["speed"]), (3, 50))
+
     def test_state_report(self):
         body = bytearray(23)
         body[0] = 0xF4

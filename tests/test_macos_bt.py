@@ -117,6 +117,17 @@ class MacBluetoothParsingTests(unittest.TestCase):
         self.assertEqual(parse_system_profiler("not json"), [])
         self.assertEqual(parse_system_profiler("{}"), [])
 
+    def test_ble_session_hides_duplicate_system_profiler_entry(self):
+        mgr = Manager()
+
+        class FakeBleSession:
+            display_name = "GameSir-Nova Pro"
+            identity = "CDC2AC91-TEST"
+
+        mgr._sessions["nova2lite:ble:CDC2AC91-TEST"] = FakeBleSession()
+        self.assertTrue(mgr._has_ble_session_for("GameSir-Nova Pro"))
+        self.assertFalse(mgr._has_ble_session_for("DUALSHOCK 4 Wireless Controller"))
+
     def test_manager_bt_entries_and_guidance(self):
         mgr = Manager()
         generic = mgr._bt_device_item({

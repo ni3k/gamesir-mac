@@ -108,9 +108,18 @@ class SimSuperNovaLink:
 
 
 class SimGcmTransport:
-    def __init__(self, kind: str = "usb"):
+    def __init__(self, kind: str = "usb", supernova: bool = False):
         self.kind = kind
         self.ble = kind == "ble"
+        self.supernova = supernova
+        self.device_info: dict[str, str] = {}
+        self.strip = {
+            "left": (0, 0, 0),
+            "center": (170, 100, 50),
+            "right": (0, 0, 0),
+            "effect": 3,
+            "speed": 50,
+        }
         self.battery_raw = 0x52  # 82%, not charging
         self.deadzones = {
             int(z): v
@@ -150,6 +159,9 @@ class SimGcmTransport:
         return body + bytes([gcm.checksum(body)])
 
     def basic_info(self) -> bytes:
+        if self.supernova:
+            # Exact 19-byte reply captured from GameSir-Nova Pro (Super Nova)
+            return bytes.fromhex("a05a59be4a92000100050d01e907040b000200")
         # 19-byte layout (without the optional leading 0xC9):
         # MAC(6) hw(2) radio(1) 00 fw(2) date(4) gcm(2) battery(1)
         payload = (
@@ -175,7 +187,7 @@ class SimGcmTransport:
         frame = bytes(frame)
         cmd = frame[0]
         if cmd == gcm.CMD_GET_INFO:
-            return self._reply([0x24, 0x01, 0x05, self.battery_raw])
+            return self._reply([0x24, 0x01, 0x05, 0x00 if self.supernova else self.battery_raw])
         if cmd == gcm.CMD_DEAD_ZONE:
             return self._small(frame, self.deadzones)
         if cmd == gcm.CMD_FEATURE:
@@ -194,6 +206,18 @@ class SimGcmTransport:
             if frame[3] == 1:
                 self.vib = list(frame[4:12])
             body = [0x25, 1, 13, frame[3]] + self.vib
+            return self._reply(body)
+        if cmd == gcm.CMD_LIGHTING and len(frame) > 1 and frame[1] == gcm.LIGHT_V2_STRIP_SUBTYPE:
+            if frame[3] == 1 and len(frame) >= 15:
+                self.strip = {
+                    "left": (frame[4], frame[5], frame[6]),
+                    "center": (frame[7], frame[8], frame[9]),
+                    "right": (frame[10], frame[11], frame[12]),
+                    "effect": frame[13],
+                    "speed": frame[14],
+                }
+            st = self.strip
+            body = [0x05, 0x04, 16, frame[3], *st["left"], *st["center"], *st["right"], st["effect"], st["speed"]]
             return self._reply(body)
         if cmd == gcm.CMD_LIGHTING and len(frame) > 1 and frame[1] == gcm.CMD_LIGHTING_BUTTON:
             action = frame[3]
@@ -232,8 +256,8 @@ class SimGcmTransport:
             vals = [1 if q else 2 for q in self.quick]
             return self._reply([0x21, frame[1], *vals])
         if cmd == gcm.CMD_SLOT:
-            if not self.ble:
-                raise TimeoutError("profile slots have no reply over USB")
+            if not self.ble or self.supernova:
+                raise TimeoutError("profile slots have no reply on this connection")
             if frame[3] == 1 and frame[2] != 5:
                 # switch: [29,1,6,1,slot,...]
                 self.profiles[1] = frame[4]

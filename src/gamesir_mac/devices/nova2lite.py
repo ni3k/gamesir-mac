@@ -129,6 +129,10 @@ class Nova2LiteSession(Session):
         self._last_live: dict[str, Any] | None = None
         self.display_name: str | None = None
 
+    @property
+    def supernova_ble(self) -> bool:
+        return bool(self.ble and self.display_name and "Nova Pro" in self.display_name)
+
     # -- low level ---------------------------------------------------------
 
     def _request(self, frame: bytes) -> bytes:
@@ -179,13 +183,30 @@ class Nova2LiteSession(Session):
             if b.charging:
                 charging = True
         caps = ["deadzones", "features", "remap", "vibration", "lighting", "quick_trigger",
-                "battery", "backup", "factory_reset"]
+                "battery", "backup", "factory_reset", "live_input"]
         if self.ble:
-            caps += ["profiles", "auto_sleep", "bluetooth_config"]
-        else:
-            caps += ["live_input"]
+            caps += ["auto_sleep", "bluetooth_config"]
+            if not self.supernova_ble:
+                caps += ["profiles"]
+        if self.ble and battery == 0:
+            battery = None
+        fw = b.firmware_version if b else None
+        hw = b.hardware_version if b else None
+        radio = b.radio_version if b else None
+        gcmv = b.gcm_version if b else None
+        if self.supernova_ble and b is not None and len(b.raw) >= 20:
+            r = b.raw
+            hw = f"{r[8]}.{r[7]}"
+            radio = f"{r[10]}.{r[9]}"
+            fw = f"{r[12]}.{r[11]:02d}"
+            gcmv = f"{r[18]}.{r[17]}"
+        devinfo = getattr(self.transport, "device_info", None) or {}
+        if devinfo.get("firmware"):
+            fw = devinfo["firmware"]
         model_label = model.name
-        if self.display_name and self.display_name != model.name:
+        if self.supernova_ble:
+            model_label = "Super Nova"
+        elif self.display_name and self.display_name != model.name:
             model_label = f"{self.display_name} (GCM)"
         return {
             "id": f"nova2lite:{self.kind}:{self.identity}",
@@ -196,11 +217,12 @@ class Nova2LiteSession(Session):
             "transport": self.transport_name,
             "identity": self.identity,
             "mac": b.mac if b else None,
-            "hardware_version": b.hardware_version if b else None,
-            "radio_version": b.radio_version if b else None,
-            "firmware": b.firmware_version if b else None,
+            "hardware_version": hw,
+            "radio_version": radio,
+            "firmware": fw,
+            "firmware_raw": b.firmware_version if b else None,
             "production_date": b.production_date if b else None,
-            "gcm_version": b.gcm_version if b else None,
+            "gcm_version": gcmv,
             "battery": battery,
             "charging": charging,
             "config": model.config,
@@ -242,6 +264,19 @@ class Nova2LiteSession(Session):
         return data, vib
 
     def _read_light(self) -> dict[str, Any]:
+        if self.supernova_ble:
+            req = gcm.light_v2_strip_query()
+            reply = self._request(req)
+            parsed = gcm.light_v2_strip_parse(reply)
+            def hsv(t):
+                return {"h": t[0], "s": t[1], "v": t[2]}
+            return {
+                "left": hsv(parsed["left"]),
+                "center": hsv(parsed["center"]),
+                "right": hsv(parsed["right"]),
+                "effect": parsed["effect"],
+                "speed": parsed["speed"],
+            }
         req = gcm.light_query(gcm.Key.HOME)
         light = gcm.light_parse(req, self._request(req))
         return {
@@ -282,7 +317,7 @@ class Nova2LiteSession(Session):
         return {"left": left, "right": right}
 
     def _read_profiles(self) -> dict[str, int] | None:
-        if not self.ble:
+        if not self.ble or self.supernova_ble:
             return None
         try:
             req = gcm.slot_query()
@@ -369,18 +404,40 @@ class Nova2LiteSession(Session):
                 {"path": "vibration.right_trigger", "label": "Right trigger", "type": "range", "min": 0, "max": 100, "suffix": "%"},
             ],
         })
-        groups.append({
-            "id": "light",
-            "title": "Home button light",
-            "type": "fields",
-            "fields": [
-                {"path": "light.home_rgb", "label": "Colour", "type": "color"},
-                {"path": "light.effect", "label": "Effect", "type": "select", "choices": [
-                    {"id": 1, "label": "Solid"},
-                    {"id": 2, "label": "Breathing"},
-                ]},
-            ],
-        })
+        if self.supernova_ble:
+            groups.append({
+                "id": "light",
+                "title": "Light strips",
+                "type": "fields",
+                "fields": [
+                    {"path": "light.left", "label": "Left strip", "type": "hsv"},
+                    {"path": "light.center", "label": "Center strip", "type": "hsv"},
+                    {"path": "light.right", "label": "Right strip", "type": "hsv"},
+                    {"path": "light.effect", "label": "Effect", "type": "select", "choices": [
+                        {"id": 1, "label": "Solid"},
+                        {"id": 2, "label": "Breathe"},
+                        {"id": 3, "label": "Flow"},
+                        {"id": 4, "label": "Rainbow"},
+                        {"id": 5, "label": "Radar"},
+                        {"id": 255, "label": "Off"},
+                    ]},
+                    {"path": "light.speed", "label": "Speed", "type": "range", "min": 0, "max": 100, "suffix": "%"},
+                ],
+            })
+        else:
+            groups.append({
+                "id": "light",
+                "title": "Home button light",
+                "type": "fields",
+                "fields": [
+                    {"path": "light.home_rgb", "label": "Colour", "type": "color"},
+                    {"path": "light.effect", "label": "Effect", "type": "select", "choices": [
+                        {"id": 0, "label": "Off"},
+                        {"id": 1, "label": "Solid"},
+                        {"id": 2, "label": "Breathing"},
+                    ]},
+                ],
+            })
         if self.ble:
             remap_sources = [{"id": _key_name(k), "label": _key_name(k)} for k in BLE_SOURCES]
             remap_targets = [{"id": _key_name(k), "label": _key_name(k)} for k in BLE_TARGETS]
@@ -513,23 +570,54 @@ class Nova2LiteSession(Session):
         if isinstance(patch.get("light"), dict):
             pl = patch["light"]
             cur_light = current["light"]
-            rgb = pl.get("home_rgb")
-            effect = int(pl.get("effect", cur_light["effect"]))
-            if rgb is not None:
-                try:
-                    rgb_t = (int(rgb[0]), int(rgb[1]), int(rgb[2]))
-                except Exception as exc:
-                    raise DeviceError("light.home_rgb must be three numbers 0-255") from exc
-                if any(not 0 <= c <= 255 for c in rgb_t):
-                    raise DeviceError("light.home_rgb components must be 0-255")
+            if self.supernova_ble:
+                def hsv_tuple(val, fallback):
+                    if not isinstance(val, dict):
+                        return (int(fallback["h"]), int(fallback["s"]), int(fallback["v"]))
+                    try:
+                        h, s, v = int(val["h"]), int(val["s"]), int(val["v"])
+                    except Exception as exc:
+                        raise DeviceError("light colour must have h, s, v") from exc
+                    if not (0 <= h <= 255 and 0 <= s <= 100 and 0 <= v <= 100):
+                        raise DeviceError("light colour out of range")
+                    return (h, s, v)
+                left = hsv_tuple(pl.get("left"), cur_light["left"])
+                center = hsv_tuple(pl.get("center"), cur_light["center"])
+                right = hsv_tuple(pl.get("right"), cur_light["right"])
+                effect = int(pl.get("effect", cur_light["effect"]))
+                speed = int(pl.get("speed", cur_light["speed"]))
+                cur_t = (
+                    (cur_light["left"]["h"], cur_light["left"]["s"], cur_light["left"]["v"]),
+                    (cur_light["center"]["h"], cur_light["center"]["s"], cur_light["center"]["v"]),
+                    (cur_light["right"]["h"], cur_light["right"]["s"], cur_light["right"]["v"]),
+                    int(cur_light["effect"]),
+                    int(cur_light["speed"]),
+                )
+                new_t = (left, center, right, effect, speed)
+                if new_t != cur_t:
+                    try:
+                        writes.append(("light", gcm.light_v2_strip_set(left, center, right, effect, speed)))
+                        rollback.append(("light", gcm.light_v2_strip_set(*cur_t)))
+                    except ValueError as exc:
+                        raise DeviceError(str(exc)) from exc
             else:
-                rgb_t = tuple(cur_light["home_rgb"])
-            if list(rgb_t) != cur_light["home_rgb"] or effect != cur_light["effect"]:
-                writes.append(("light", gcm.light_set(rgb_t, gcm.Key.HOME, effect)))
-                rollback.append((
-                    "light",
-                    gcm.light_set(tuple(cur_light["home_rgb"]), gcm.Key.HOME, int(cur_light["effect"])),
-                ))
+                rgb = pl.get("home_rgb")
+                effect = int(pl.get("effect", cur_light["effect"]))
+                if rgb is not None:
+                    try:
+                        rgb_t = (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+                    except Exception as exc:
+                        raise DeviceError("light.home_rgb must be three numbers 0-255") from exc
+                    if any(not 0 <= c <= 255 for c in rgb_t):
+                        raise DeviceError("light.home_rgb components must be 0-255")
+                else:
+                    rgb_t = tuple(cur_light["home_rgb"])
+                if list(rgb_t) != cur_light["home_rgb"] or effect != cur_light["effect"]:
+                    writes.append(("light", gcm.light_set(rgb_t, gcm.Key.HOME, effect)))
+                    rollback.append((
+                        "light",
+                        gcm.light_set(tuple(cur_light["home_rgb"]), gcm.Key.HOME, int(cur_light["effect"])),
+                    ))
 
         # remapping
         if isinstance(patch.get("remap"), dict):
@@ -660,16 +748,32 @@ class Nova2LiteSession(Session):
     # -- live input --------------------------------------------------------
 
     def live(self) -> dict[str, Any] | None:
-        if self.ble:
-            return None
         try:
+            now = time.monotonic()
             if not self._stream_attempted:
                 self._stream_attempted = True
+                self._stream_started = now
                 try:
                     self.transport.write_raw(gcm.state_report_set(gcm.StateReportMode.MAPPED))
                     self._stream_enabled = True
                 except Exception:
                     self._stream_enabled = False
+            elif (
+                self.ble
+                and self._last_live is None
+                and getattr(self, "_stream_started", now) + 1.5 < now
+                and getattr(self, "_stream_mode_retry", 0) < 2
+            ):
+                self._stream_mode_retry = getattr(self, "_stream_mode_retry", 0) + 1
+                try:
+                    mode = (
+                        gcm.StateReportMode.ORIGINAL
+                        if self._stream_mode_retry == 1
+                        else gcm.StateReportMode.MAPPED
+                    )
+                    self.transport.write_raw(gcm.state_report_set(mode))
+                except Exception:
+                    pass
             raw = self.transport.poll_state()
             if raw:
                 self._last_live = gcm.state_report_parse(raw)

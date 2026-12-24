@@ -481,9 +481,15 @@ function renderField(field) {
   } else if (field.type === 'select') {
     wrap.append(el('div', { class: 'field-top' }, el('span', { class: 'field-label', text: field.label })));
     const sel = el('select', { class: 'select-input', disabled: disabled || null, 'aria-label': field.label });
+    let matched = false;
     for (const ch of field.choices || []) {
       const opt = el('option', { value: String(ch.id), text: ch.label });
-      if (String(ch.id) === String(value)) opt.selected = true;
+      if (String(ch.id) === String(value)) { opt.selected = true; matched = true; }
+      sel.append(opt);
+    }
+    if (!matched && value !== undefined && value !== null) {
+      const opt = el('option', { value: String(value), text: String(value) });
+      opt.selected = true;
       sel.append(opt);
     }
     const isNum = typeof value === 'number';
@@ -492,6 +498,22 @@ function renderField(field) {
       markDirty();
     });
     wrap.append(el('div', { class: 'field-row' }, sel));
+    if (field.hint) wrap.append(el('div', { class: 'field-hint', text: field.hint }));
+  } else if (field.type === 'hsv') {
+    const hsv = value || { h: 0, s: 0, v: 0 };
+    const hex = rgbToHex(hsvToRgb(hsv.h, hsv.s, hsv.v));
+    wrap.append(el('div', { class: 'field-top' },
+      el('span', { class: 'field-label', text: field.label }),
+      el('span', { class: 'field-value', text: hex }),
+    ));
+    const picker = el('input', { type: 'color', value: hex, disabled: disabled || null, 'aria-label': field.label });
+    picker.addEventListener('input', () => {
+      const rgb = hexToRgb(picker.value);
+      setPath(app.draft, field.path, rgbToHsv(rgb[0], rgb[1], rgb[2]));
+      wrap.querySelector('.field-value').textContent = picker.value;
+      markDirty();
+    });
+    wrap.append(el('div', { class: 'field-row' }, picker));
     if (field.hint) wrap.append(el('div', { class: 'field-hint', text: field.hint }));
   } else if (field.type === 'color') {
     wrap.append(el('div', { class: 'field-top' },
@@ -814,7 +836,7 @@ function unavailableHint() {
     return 'Live test works in DualShock 4 mode. Android mode is for settings.';
   }
   if (model === 'supernova') return 'No live input on this connection. Connect in Bluetooth DualShock 4 mode to test.';
-  if (model === 'nova2lite' && conn.includes('bluetooth')) return 'Live test works over USB/dongle or Bluetooth DualShock 4 mode.';
+  if (model === 'nova2lite' && conn.includes('bluetooth')) return 'No live input received. Try moving a stick, or use DualShock 4 mode.';
   if (app.guideOnly) return 'No live input found. Pair the controller and try again.';
   return 'No live input on this connection.';
 }

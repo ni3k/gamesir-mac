@@ -155,8 +155,68 @@ class Nova2LiteBleTests(unittest.TestCase):
         with self.assertRaises(DeviceError):
             s.switch_profile(1) if False else s.apply({"remap": {"R4": ["L4"]}})
 
-    def test_ble_no_live_state(self):
-        self.assertIsNone(ble_session().live())
+    def test_ble_live_state(self):
+        session = ble_session()
+        live = session.live()
+        self.assertIsNotNone(live)
+        self.assertIn("sticks", live)
+        self.assertTrue(live["valid_checksum"])
+
+
+class SuperNovaBleTests(unittest.TestCase):
+    def _session(self):
+        t = SimGcmTransport("ble", supernova=True)
+        s = Nova2LiteSession(t, kind="ble", connection="bluetooth", identity="CDC2AC91-TEST")
+        s.display_name = "GameSir-Nova Pro"
+        return s, t
+
+    def test_info_firmware_and_battery_from_real_capture(self):
+        s, _t = self._session()
+        info = s.info()
+        self.assertEqual(info["model"], "Super Nova")
+        self.assertEqual(info["firmware"], "1.13")
+        self.assertEqual(info["firmware_raw"], "0d01")
+        self.assertEqual(info["hardware_version"], "1.0")
+        self.assertEqual(info["radio_version"], "5.0")
+        self.assertEqual(info["gcm_version"], "2.0")
+        self.assertIsNone(info["battery"])
+
+    def test_strip_lighting_read_write(self):
+        s, t = self._session()
+        state = s.state()
+        light = state["settings"]["light"]
+        self.assertEqual(light["left"], {"h": 0, "s": 0, "v": 0})
+        self.assertEqual(light["center"], {"h": 170, "s": 100, "v": 50})
+        self.assertEqual(light["effect"], 3)
+        self.assertEqual(light["speed"], 50)
+        self.assertNotIn("profiles", state["settings"])
+        # Group uses HSV fields + effect/speed rather than a single Home RGB.
+        grp = next(g for g in state["schema"]["groups"] if g["id"] == "light")
+        types = {f["path"]: f["type"] for f in grp["fields"]}
+        self.assertEqual(types["light.center"], "hsv")
+        self.assertEqual(types["light.effect"], "select")
+        state = s.apply({"light": {
+            "left": {"h": 10, "s": 80, "v": 90},
+            "center": {"h": 20, "s": 70, "v": 60},
+            "right": {"h": 30, "s": 50, "v": 40},
+            "effect": 1,
+            "speed": 25,
+        }})
+        light = state["settings"]["light"]
+        self.assertEqual(light["left"], {"h": 10, "s": 80, "v": 90})
+        self.assertEqual(light["center"], {"h": 20, "s": 70, "v": 60})
+        self.assertEqual(light["right"], {"h": 30, "s": 50, "v": 40})
+        self.assertEqual(light["effect"], 1)
+        self.assertEqual(light["speed"], 25)
+        self.assertEqual(t.strip["center"], (20, 70, 60))
+
+    def test_live_state_from_gcm_notifications(self):
+        s, _t = self._session()
+        live = s.live()
+        self.assertIsNotNone(live)
+        self.assertIn("sticks", live)
+        self.assertTrue(live["valid_checksum"])
+        self.assertIn("live_input", s.info()["capabilities"])
 
 
 if __name__ == "__main__":
