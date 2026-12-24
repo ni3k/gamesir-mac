@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GameSir Mac</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 32'%3E%3Crect width='48' height='32' rx='8' fill='%230b111c'/%3E%3Cpath d='M11 5h26c5 0 8 4 9 10l2 9c1 5-3 8-7 6l-7-4H14l-7 4c-4 2-8-1-7-6l2-9C3 9 6 5 11 5Z' fill='none' stroke='%2334d399' stroke-width='2.2'/%3E%3Cpath d='M13 13v8M9 17h8' stroke='%2334d399' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='33' cy='14' r='2.2' fill='%2322d3ee'/%3E%3Ccircle cx='38' cy='19' r='2.2' fill='%2322d3ee'/%3E%3Ccircle cx='28' cy='19' r='2.2' fill='%2322d3ee'/%3E%3Ccircle cx='33' cy='24' r='2.2' fill='%2322d3ee'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 32" width="44" height="30" fill="none">
+            <path d="M11 5h26c5 0 8 4 9 10l2 9c1 5-3 8-7 6l-7-4H14l-7 4c-4 2-8-1-7-6l2-9C3 9 6 5 11 5Z" fill="currentColor" opacity=".18"/>
+            <path d="M11 5h26c5 0 8 4 9 10l2 9c1 5-3 8-7 6l-7-4H14l-7 4c-4 2-8-1-7-6l2-9C3 9 6 5 11 5Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M13 13v8M9 17h8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="33" cy="14" r="2.2" fill="currentColor"/>
+            <circle cx="38" cy="19" r="2.2" fill="currentColor"/>
+            <circle cx="28" cy="19" r="2.2" fill="currentColor"/>
+            <circle cx="33" cy="24" r="2.2" fill="currentColor"/>
+          </svg>
+        </div>
+        <div>
+          <h1>GameSir Mac</h1>
+          <p class="tagline">Connect, configure and play — without Windows</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="demoPill" class="pill pill-demo" hidden>Demo mode</span>
+        <button id="scanBtBtn" class="btn btn-ghost" title="Scan for Nova 2 Lite Bluetooth LE configuration channel">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 7 10 10-5 4V3l5 4L7 17"/></svg>
+          Pair over Bluetooth
+        </button>
+        <button id="refreshBtn" class="btn btn-ghost" title="Rescan USB controllers">Rescan</button>
+        <button id="demoBtn" class="btn btn-ghost">Demo</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <section>
+          <div class="section-head">
+            <h2>Controllers</h2>
+            <span id="deviceCount" class="count">0</span>
+          </div>
+          <div id="deviceList" class="device-list"></div>
+          <p id="emptyHint" class="hint">
+            Plug in a GameSir receiver/cable, or use <strong>Pair over Bluetooth</strong> for the Nova 2 Lite config channel.
+            No controller? Press <strong>Demo</strong> to explore the full app.
+          </p>
+        </section>
+
+        <section class="model-section">
+          <div class="section-head">
+            <h2>Pairing guides</h2>
+          </div>
+          <p class="hint">Button combos and macOS mode notes for every GameSir family.</p>
+          <div id="modelList" class="model-list"></div>
+        </section>
+
+        <section id="warningsBox" class="warnings" hidden>
+          <h2>Notes</h2>
+          <ul id="warningsList"></ul>
+        </section>
+      </aside>
+
+      <main class="main" id="main">
+        <div id="emptyState" class="empty card">
+          <div class="empty-art" aria-hidden="true">
+            <svg viewBox="0 0 220 120" width="240" height="130" fill="none">
+              <rect x="12" y="16" width="196" height="88" rx="22" fill="url(#g1)" opacity=".18"/>
+              <rect x="12" y="16" width="196" height="88" rx="22" stroke="url(#g1)" stroke-width="2"/>
+              <circle cx="64" cy="60" r="22" stroke="#7dd3fc" stroke-width="2" stroke-dasharray="4 6"/>
+              <circle cx="64" cy="60" r="7" fill="#7dd3fc"/>
+              <circle cx="156" cy="60" r="22" stroke="#34d399" stroke-width="2" stroke-dasharray="4 6"/>
+              <circle cx="156" cy="60" r="7" fill="#34d399"/>
+              <path d="M98 52h10M103 47v10" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+              <circle cx="118" cy="46" r="3" fill="#fbbf24"/>
+              <circle cx="118" cy="58" r="3" fill="#fbbf24"/>
+              <circle cx="118" cy="70" r="3" fill="#f87171"/>
+              <circle cx="126" cy="52" r="3" fill="#a78bfa"/>
+              <defs><linearGradient id="g1" x1="0" y1="0" x2="220" y2="120" gradientUnits="userSpaceOnUse"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#34d399"/></linearGradient></defs>
+            </svg>
+          </div>
+          <h2>No controller connected yet</h2>
+          <p>
+            <strong>Super Nova:</strong> set the switch to 2.4 GHz, plug the receiver into the Mac, and turn the pad on —
+            all settings work over the receiver. For native macOS games, use Bluetooth DS4/Switch mode.
+          </p>
+          <p>
+            <strong>Nova 2 Lite:</strong> plug in USB-C and hold <kbd>View</kbd> + <kbd>Menu</kbd> for 2 seconds until the Home
+            light is green. Or pair <em>GameSir-Nova 2 Lite_xxxx</em> over Bluetooth with “Pair over Bluetooth”.
+          </p>
+          <div class="empty-actions">
+            <button class="btn btn-primary" id="emptyDemoBtn">Explore with demo controllers</button>
+            <button class="btn btn-ghost" id="emptyGuideBtn">Open pairing guides</button>
+          </div>
+        </div>
+
+        <div id="deviceView" hidden>
+          <div class="hero card">
+            <div class="hero-main">
+              <div class="hero-icon" id="heroIcon" aria-hidden="true"></div>
+              <div>
+                <div class="hero-title-row">
+                  <h2 id="heroName">—</h2>
+                  <span id="heroBadge" class="badge">—</span>
+                  <span id="heroDemoBadge" class="badge badge-demo" hidden>Demo</span>
+                </div>
+                <p id="heroSub" class="hero-sub">—</p>
+                <div class="meta-row" id="heroMeta"></div>
+              </div>
+            </div>
+            <div class="hero-stats" id="heroStats"></div>
+          </div>
+
+          <nav class="tabs" id="tabs">
+            <button class="tab" data-tab="settings">Settings</button>
+            <button class="tab" data-tab="live">Live input</button>
+            <button class="tab" data-tab="guide">Connect &amp; modes</button>
+            <button class="tab" data-tab="backup">Profiles &amp; backup</button>
+          </nav>
+
+          <div id="guideOnlyBanner" class="banner banner-info" hidden></div>
+          <div id="errorBanner" class="banner banner-error" hidden></div>
+
+          <section id="tab-settings" class="tab-panel">
+            <div id="settingsRoot"></div>
+            <div id="applyBar" class="apply-bar" hidden>
+              <div><strong>Unsaved changes</strong><span id="dirtySummary" class="muted"></span></div>
+              <div class="apply-actions">
+                <button id="discardBtn" class="btn btn-ghost">Discard</button>
+                <button id="applyBtn" class="btn btn-primary">Apply to controller</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="tab-live" class="tab-panel" hidden>
+            <div class="card live-card">
+              <div class="card-head">
+                <div>
+                  <h3>Live input</h3>
+                  <p class="muted" id="liveNote">Real-time state straight from the configuration channel.</p>
+                </div>
+                <span id="liveFirmware" class="badge"></span>
+              </div>
+              <div id="liveRoot" class="live-root"></div>
+            </div>
+          </section>
+
+          <section id="tab-guide" class="tab-panel" hidden>
+            <div id="guideRoot"></div>
+          </section>
+
+          <section id="tab-backup" class="tab-panel" hidden>
+            <div id="backupRoot" class="stack"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+    <div id="modalRoot" class="modal-root" hidden>
+      <div class="modal-backdrop" data-close="1"></div>
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <h2 id="modalTitle">—</h2>
+          <button class="icon-btn" data-close="1" aria-label="Close">✕</button>
+        </div>
+        <div id="modalBody" class="modal-body"></div>
+      </div>
+    </div>
+    <input id="fileInput" type="file" accept="application/json,.json" hidden>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1305 @@
+/* GameSir Mac — local control panel */
+'use strict';
+
+const $ = (s) => document.querySelector(s);
+const token = new URLSearchParams(location.search).get('token') || '';
+const PROFILE_KEY = 'gamesir-mac-profiles-v1';
+
+const app = {
+  devices: [],
+  models: [],
+  state: null,
+  draft: null,
+  dirty: false,
+  activeSessionId: null,
+  activeTab: 'settings',
+  demo: false,
+  guideOnly: null,
+  liveData: null,
+  liveTimer: null,
+  fileMode: null,
+  system: { warnings: [] },
+};
+
+const ICON_PAD = `
+<svg viewBox="0 0 48 32" width="34" height="24" fill="none" aria-hidden="true">
+  <path d="M11 5h26c5 0 8 4 9 10l2 9c1 5-3 8-7 6l-7-4H14l-7 4c-4 2-8-1-7-6l2-9C3 9 6 5 11 5Z" fill="currentColor" opacity=".16"/>
+  <path d="M11 5h26c5 0 8 4 9 10l2 9c1 5-3 8-7 6l-7-4H14l-7 4c-4 2-8-1-7-6l2-9C3 9 6 5 11 5Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M13 13v8M9 17h8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="33" cy="14" r="2.2" fill="currentColor"/><circle cx="38" cy="19" r="2.2" fill="currentColor"/>
+  <circle cx="28" cy="19" r="2.2" fill="currentColor"/><circle cx="33" cy="24" r="2.2" fill="currentColor"/>
+</svg>`;
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = String(v);
+    else if (k === 'html') node.innerHTML = v;
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+    else if (v === true) node.setAttribute(k, '');
+    else node.setAttribute(k, String(v));
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    node.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+function clone(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); }
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function deepEqual(a, b) {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+}
+function getPath(obj, path) {
+  let cur = obj;
+  for (const p of path.split('.')) {
+    if (cur === null || cur === undefined) return undefined;
+    cur = cur[p];
+  }
+  return cur;
+}
+function setPath(obj, path, value) {
+  const parts = path.split('.');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (typeof cur[parts[i]] !== 'object' || cur[parts[i]] === null) cur[parts[i]] = {};
+    cur = cur[parts[i]];
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+async function api(path, opts = {}) {
+  const headers = { Accept: 'application/json' };
+  if (token) headers['X-GameSir-Token'] = token;
+  const init = { method: opts.method || 'GET', headers };
+  if (opts.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch (e) {
+    throw new Error('The GameSir Mac server is not reachable.');
+  }
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* ignore */ }
+  if (!res.ok || !data || data.ok === false) {
+    throw new Error((data && data.error) || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function toast(message, kind = 'info', ms = 3800) {
+  const node = el('div', { class: `toast ${kind}`, text: message });
+  $('#toastRoot').append(node);
+  setTimeout(() => { node.style.opacity = '0'; node.style.transition = 'opacity .25s'; setTimeout(() => node.remove(), 300); }, ms);
+}
+
+function showModal(title, contentNode) {
+  $('#modalTitle').textContent = title;
+  const body = $('#modalBody');
+  body.innerHTML = '';
+  if (typeof contentNode === 'string') body.innerHTML = contentNode;
+  else if (contentNode) body.append(contentNode);
+  $('#modalRoot').hidden = false;
+}
+function closeModal() { $('#modalRoot').hidden = true; }
+
+/* ---------- colour helpers (HSV h 0-255, s/v 0-100 <-> RGB) ---------- */
+function hsvToRgb(h, s, v) {
+  const hh = ((h % 255) / 255) * 360;
+  const ss = Math.max(0, Math.min(100, s)) / 100;
+  const vv = Math.max(0, Math.min(100, v)) / 100;
+  const c = vv * ss;
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+  const m = vv - c;
+  let r = 0, g = 0, b = 0;
+  if (hh < 60) [r, g, b] = [c, x, 0];
+  else if (hh < 120) [r, g, b] = [x, c, 0];
+  else if (hh < 180) [r, g, b] = [0, c, x];
+  else if (hh < 240) [r, g, b] = [0, x, c];
+  else if (hh < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+function rgbToHsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const d = max - min;
+  const v = max;
+  const s = max === 0 ? 0 : d / max;
+  let hh = 0;
+  if (d !== 0) {
+    if (max === r) hh = ((g - b) / d) % 6;
+    else if (max === g) hh = (b - r) / d + 2;
+    else hh = (r - g) / d + 4;
+    hh *= 60;
+    if (hh < 0) hh += 360;
+  }
+  return { h: Math.round((hh / 360) * 255), s: Math.round(s * 100), v: Math.round(v * 100) };
+}
+function rgbToHex(rgb) {
+  return '#' + rgb.map((c) => Math.max(0, Math.min(255, Number(c) || 0)).toString(16).padStart(2, '0')).join('');
+}
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return [0, 0, 0];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/* ---------- device list ---------- */
+function deviceIconSvg() { return ICON_PAD; }
+
+function renderDeviceList() {
+  const root = $('#deviceList');
+  root.innerHTML = '';
+  const real = app.devices.filter((d) => !d.guide_only);
+  const guides = app.devices.filter((d) => d.guide_only);
+  $('#deviceCount').textContent = String(real.length);
+  for (const d of app.devices) {
+    const isGuideOnly = d.guide_only;
+    const active = isGuideOnly
+      ? (app.guideOnly && app.guideOnly.device.id === d.id)
+      : (d.active && app.state && app.state.session_id === d.session_id);
+    const tags = [];
+    if (isGuideOnly) {
+      tags.push(el('span', { class: 'tag tag-yellow', text: 'Guide only' }));
+    } else if (d.config === 'full') {
+      tags.push(el('span', { class: 'tag tag-green', text: 'Full settings' }));
+    }
+    if (!isGuideOnly && d.battery !== null && d.battery !== undefined) {
+      tags.push(el('span', { class: 'tag tag-blue', text: `${d.battery}%${d.charging ? ' ⚡' : ''}` }));
+    } else if (d.charging) {
+      tags.push(el('span', { class: 'tag tag-blue', text: 'Charging ⚡' }));
+    }
+    if (d.demo) tags.push(el('span', { class: 'tag tag-purple', text: 'Demo' }));
+    const sub = isGuideOnly
+      ? `${d.transport || 'USB HID'} · ${d.identity || ''}`
+      : `${d.connection} · ${d.transport}`;
+    const btn = el('button', {
+      class: `device-item ${active ? 'active' : ''} ${isGuideOnly ? 'guide' : ''}`,
+      onclick: () => selectDevice(d),
+      title: isGuideOnly ? 'This model is recognized — connection guidance available' : 'Open this controller',
+    },
+      el('span', { class: 'device-dot' }),
+      el('span', { class: 'device-body' },
+        el('span', { class: 'device-name' }, d.model),
+        el('span', { class: 'device-sub', text: sub }),
+        el('span', { class: 'device-tags' }, tags),
+      ),
+    );
+    root.append(btn);
+  }
+  if (!app.devices.length) {
+    $('#emptyHint').hidden = false;
+  } else {
+    $('#emptyHint').hidden = true;
+  }
+}
+
+function renderModelList() {
+  const root = $('#modelList');
+  root.innerHTML = '';
+  for (const m of app.models) {
+    root.append(el('button', {
+      class: 'model-link',
+      onclick: () => openModelGuide(m.id),
+    },
+      el('span', { text: m.name }),
+      el('small', { text: m.config === 'full' ? 'full settings' : 'guide' }),
+    ));
+  }
+}
+
+function renderWarnings() {
+  const box = $('#warningsBox');
+  const warnings = (app.system && app.system.warnings) || [];
+  if (!warnings.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const ul = $('#warningsList');
+  ul.innerHTML = '';
+  for (const w of warnings) ul.append(el('li', { text: w }));
+}
+
+/* ---------- loading ---------- */
+async function refreshSystem() {
+  try {
+    const data = await api('/api/system');
+    app.system = data;
+    renderWarnings();
+  } catch (_) { /* non-fatal */ }
+}
+
+async function loadDevices(force = false) {
+  try {
+    const data = await api('/api/devices' + (force ? '?force=1' : ''));
+    app.devices = data.devices || [];
+    app.demo = !!data.demo;
+    $('#demoPill').hidden = !app.demo;
+    $('#demoBtn').textContent = app.demo ? 'Exit demo' : 'Demo';
+    renderDeviceList();
+    const active = app.devices.find((d) => !d.guide_only && d.active);
+    if (active) {
+      if (app.activeSessionId !== active.session_id || !app.state) {
+        if (!app.guideOnly) await loadState(active.session_id);
+      }
+    } else if (!app.guideOnly) {
+      if (app.state) {
+        app.state = null; app.draft = null; app.dirty = false; app.activeSessionId = null;
+      }
+      $('#deviceView').hidden = true;
+      $('#emptyState').hidden = false;
+      renderApplyBar();
+      stopLive();
+    }
+    if (app.guideOnly && !app.devices.some((d) => d.guide_only && d.id === app.guideOnly.device.id)) {
+      // device was unplugged while viewing its guide
+    }
+  } catch (e) {
+    renderWarnings();
+  }
+}
+
+function applyStateResponse(res) {
+  app.state = res;
+  app.draft = clone(res.settings);
+  app.dirty = false;
+  app.activeSessionId = res.session_id || app.activeSessionId;
+  app.guideOnly = null;
+  renderAll();
+}
+
+async function loadState(sid) {
+  try {
+    const data = await api('/api/state' + (sid ? `?sid=${encodeURIComponent(sid)}` : ''));
+    applyStateResponse(data);
+    await loadDevices(false).catch(() => {});
+  } catch (e) {
+    toast(e.message, 'error');
+    app.state = null; app.draft = null; app.dirty = false;
+    $('#deviceView').hidden = true;
+    $('#emptyState').hidden = false;
+    renderApplyBar();
+    stopLive();
+  }
+}
+
+async function selectDevice(device) {
+  if (device.guide_only) {
+    await showGuideOnly(device);
+    return;
+  }
+  try {
+    const data = await api('/api/select', { method: 'POST', body: { id: device.session_id } });
+    app.devices = data.devices || app.devices;
+    renderDeviceList();
+    await loadState(device.session_id);
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+
+/* ---------- hero & tabs ---------- */
+function connectionLabel(conn) {
+  const c = String(conn || '').toLowerCase();
+  if (c.includes('dongle') || c.includes('wireless')) return '2.4 GHz dongle';
+  if (c.includes('bluetooth') || c.includes('ble')) return 'Bluetooth';
+  if (c.includes('wired') || c.includes('cable')) return 'USB-C cable';
+  return conn || 'Controller';
+}
+function connectionBadgeClass(conn) {
+  const c = String(conn || '').toLowerCase();
+  if (c.includes('dongle') || c.includes('wireless')) return 'badge-blue';
+  if (c.includes('bluetooth') || c.includes('ble')) return 'badge-purple';
+  return 'badge-green';
+}
+
+function renderHero(info, opts = {}) {
+  const guideOnly = !!opts.guideOnly;
+  $('#heroIcon').innerHTML = ICON_PAD;
+  $('#heroName').textContent = info.model || 'GameSir controller';
+  const badge = $('#heroBadge');
+  badge.textContent = guideOnly ? 'Guide only' : connectionLabel(info.connection);
+  badge.className = 'badge ' + (guideOnly ? 'badge-yellow' : connectionBadgeClass(info.connection));
+  $('#heroDemoBadge').hidden = !(info.demo || opts.demo);
+  $('#heroSub').textContent = guideOnly
+    ? `${info.transport || 'USB HID'} · ${info.identity || ''}${info.note ? ' — ' + info.note : ''}`
+    : `${info.transport || ''} · ${info.identity || ''}`;
+
+  const meta = $('#heroMeta');
+  meta.innerHTML = '';
+  if (info.family) meta.append(el('span', {}, el('b', { text: 'Family ' }), info.family));
+  if (info.firmware) meta.append(el('span', {}, el('b', { text: 'Firmware ' }), info.firmware));
+  if (info.mac) meta.append(el('span', {}, el('b', { text: 'MAC ' }), info.mac));
+  if (info.gcm_version) meta.append(el('span', {}, el('b', { text: 'GCM ' }), info.gcm_version));
+  if (info.version_raw) meta.append(el('span', {}, el('b', { text: 'Version ' }), info.version_raw));
+  if (info.device_type !== undefined && info.device_type !== null) meta.append(el('span', {}, el('b', { text: 'Device type ' }), String(info.device_type)));
+
+  const stats = $('#heroStats');
+  stats.innerHTML = '';
+  if (!guideOnly) {
+    if (info.battery !== null && info.battery !== undefined) {
+      stats.append(el('div', { class: 'stat' },
+        el('div', { class: 'stat-label', text: 'Battery' }),
+        el('div', { class: 'stat-value', text: `${info.battery}%${info.charging ? ' ⚡' : ''}` }),
+        el('div', { class: 'battery-bar' }, el('span', { style: `width:${Math.max(0, Math.min(100, info.battery))}%` })),
+      ));
+    } else if (info.charging) {
+      stats.append(el('div', { class: 'stat' },
+        el('div', { class: 'stat-label', text: 'Battery' }),
+        el('div', { class: 'stat-value', text: 'Charging ⚡' }),
+      ));
+    }
+    if (info.firmware) {
+      stats.append(el('div', { class: 'stat' },
+        el('div', { class: 'stat-label', text: 'Firmware' }),
+        el('div', { class: 'stat-value', text: info.firmware }),
+      ));
+    }
+    const capCount = (opts.capabilities || []).filter((c) => ['deadzones', 'remap', 'vibration', 'lighting'].includes(c)).length;
+    stats.append(el('div', { class: 'stat' },
+      el('div', { class: 'stat-label', text: 'Editing' }),
+      el('div', { class: 'stat-value', text: capCount >= 3 ? 'Full' : 'Basic' }),
+    ));
+  }
+}
+
+function updateTabs() {
+  const caps = (app.state && app.state.capabilities) || [];
+  const hasLive = caps.includes('live_input');
+  const hasBackup = caps.includes('backup');
+  for (const btn of document.querySelectorAll('#tabs .tab')) {
+    const tab = btn.dataset.tab;
+    btn.hidden = false;
+    btn.disabled = false;
+    btn.classList.toggle('active', tab === app.activeTab);
+    if (tab === 'live' && !hasLive) {
+      btn.title = 'Live input is not available on this connection';
+    } else btn.title = '';
+    if (tab === 'backup' && !hasBackup) btn.hidden = true;
+  }
+}
+
+function setTab(tab) {
+  if (app.guideOnly) {
+    app.activeTab = 'guide';
+  } else {
+    app.activeTab = tab;
+  }
+  for (const btn of document.querySelectorAll('#tabs .tab')) {
+    btn.classList.toggle('active', btn.dataset.tab === app.activeTab);
+  }
+  for (const id of ['settings', 'live', 'guide', 'backup']) {
+    const panel = document.getElementById('tab-' + id);
+    if (panel) panel.hidden = !(id === app.activeTab);
+  }
+  if (app.activeTab === 'live') startLive(); else stopLive();
+  if (app.activeTab === 'backup') renderBackup();
+  if (app.activeTab === 'guide') renderGuide();
+}
+
+/* ---------- settings rendering ---------- */
+function markDirty() {
+  app.dirty = !deepEqual(app.draft, app.state.settings);
+  renderApplyBar();
+}
+function changedTopKeys() {
+  if (!app.state || !app.draft) return [];
+  const keys = new Set([...Object.keys(app.state.settings || {}), ...Object.keys(app.draft || {})]);
+  return [...keys].filter((k) => !deepEqual(app.draft[k], app.state.settings[k]));
+}
+function renderApplyBar() {
+  const bar = $('#applyBar');
+  if (!bar) return;
+  if (!app.state || !app.dirty) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const keys = changedTopKeys().map((k) => k.replace(/_/g, ' '));
+  $('#dirtySummary').textContent = keys.length ? ` — ${keys.join(', ')}` : '';
+}
+
+function renderField(field) {
+  const value = getPath(app.draft, field.path);
+  const disabled = !!field.disabled;
+  const wrap = el('div', { class: `field ${disabled ? 'disabled' : ''}` });
+  if (field.type === 'range') {
+    const valSpan = el('span', { class: 'field-value', text: `${value}${field.suffix || ''}` });
+    wrap.append(el('div', { class: 'field-top' }, el('span', { class: 'field-label', text: field.label }), valSpan));
+    const num = el('input', {
+      class: 'num-input', type: 'number', min: field.min, max: field.max, value: value,
+      disabled: disabled || null, 'aria-label': field.label,
+    });
+    const range = el('input', {
+      type: 'range', min: field.min, max: field.max, step: 1, value: value,
+      disabled: disabled || null, 'aria-label': field.label,
+    });
+    const setVal = (raw, fromRange) => {
+      let v = Number(raw);
+      if (!Number.isFinite(v)) return;
+      if (fromRange) v = Math.round(v);
+      v = Math.max(field.min, Math.min(field.max, v));
+      setPath(app.draft, field.path, v);
+      valSpan.textContent = `${v}${field.suffix || ''}`;
+      range.value = v;
+      if (document.activeElement !== num) num.value = v;
+      markDirty();
+    };
+    range.addEventListener('input', () => setVal(range.value, true));
+    num.addEventListener('input', () => setVal(num.value, false));
+    num.addEventListener('blur', () => { num.value = getPath(app.draft, field.path); });
+    wrap.append(el('div', { class: 'field-row' }, range, num));
+    if (field.hint) wrap.append(el('div', { class: 'field-hint', text: field.hint }));
+  } else if (field.type === 'toggle') {
+    wrap.append(el('div', { class: 'field-top' }, el('span', { class: 'field-label', text: field.label })));
+    const input = el('input', { type: 'checkbox', checked: !!value, disabled: disabled || null });
+    input.addEventListener('change', () => { setPath(app.draft, field.path, input.checked); markDirty(); });
+    const lab = el('label', { class: 'toggle-wrap' }, input, el('span', { class: 'toggle' }), el('span', { class: 'toggle-text', text: value ? 'On' : 'Off' }));
+    input.addEventListener('change', () => { lab.querySelector('.toggle-text').textContent = input.checked ? 'On' : 'Off'; });
+    wrap.append(lab);
+    if (field.hint) wrap.append(el('div', { class: 'field-hint', text: field.hint }));
+  } else if (field.type === 'select') {
+    wrap.append(el('div', { class: 'field-top' }, el('span', { class: 'field-label', text: field.label })));
+    const sel = el('select', { class: 'select-input', disabled: disabled || null, 'aria-label': field.label });
+    for (const ch of field.choices || []) {
+      const opt = el('option', { value: String(ch.id), text: ch.label });
+      if (String(ch.id) === String(value)) opt.selected = true;
+      sel.append(opt);
+    }
+    const isNum = typeof value === 'number';
+    sel.addEventListener('change', () => {
+      setPath(app.draft, field.path, isNum ? Number(sel.value) : sel.value);
+      markDirty();
+    });
+    wrap.append(el('div', { class: 'field-row' }, sel));
+    if (field.hint) wrap.append(el('div', { class: 'field-hint', text: field.hint }));
+  } else if (field.type === 'color') {
+    wrap.append(el('div', { class: 'field-top' },
+      el('span', { class: 'field-label', text: field.label }),
+      el('span', { class: 'field-value', text: rgbToHex(value || [0, 0, 0]) }),
+    ));
+    const picker = el('input', { type: 'color', value: rgbToHex(value || [0, 0, 0]), disabled: disabled || null, 'aria-label': field.label });
+    picker.addEventListener('input', () => {
+      const rgb = hexToRgb(picker.value);
+      setPath(app.draft, field.path, rgb);
+      wrap.querySelector('.field-value').textContent = picker.value;
+      markDirty();
+    });
+    wrap.append(el('div', { class: 'field-row' }, picker));
+    if (field.hint) wrap.append(el('div', { class: 'field-hint', text: field.hint }));
+  }
+  return wrap;
+}
+
+function renderFieldsGroup(group, cardExtra) {
+  const card = el('div', { class: 'card settings-group' });
+  card.append(el('div', { class: 'card-head' }, el('div', {},
+    el('h3', { text: group.title }),
+    group.note ? el('p', { class: 'group-note', text: group.note }) : null,
+  )));
+  const grid = el('div', { class: 'field-grid' });
+  for (const field of group.fields || []) grid.append(renderField(field));
+  card.append(grid);
+  if (group.readonly && group.readonly.length) {
+    const strip = el('div', { class: 'readonly-strip' });
+    for (const r of group.readonly) {
+      strip.append(el('div', { class: 'readonly-item' }, `${r.label}: `, el('b', { text: String(getPath(app.draft, r.path)) })));
+    }
+    card.append(strip);
+  }
+  if (cardExtra) card.append(cardExtra);
+  return card;
+}
+
+function renderVibrationGroup(group) {
+  const testBtn = el('button', { class: 'btn btn-small', text: 'Send test pulse', onclick: testVibration });
+  const actions = el('div', { class: 'vibration-actions' }, testBtn, el('span', { class: 'hint', text: 'Uses the left/right values above.' }));
+  return renderFieldsGroup(group, actions);
+}
+
+function renderRemapGroup(group) {
+  const card = el('div', { class: 'card settings-group' });
+  card.append(el('div', { class: 'card-head' }, el('div', {},
+    el('h3', { text: group.title }),
+    group.note ? el('p', { class: 'group-note', text: group.note }) : null,
+  )));
+  const grid = el('div', { class: 'remap-grid' });
+  for (const source of group.sources || []) {
+    const row = el('div', { class: 'remap-row' },
+      el('div', { class: 'remap-source' }, source.label),
+    );
+    const control = el('div', { class: 'remap-control' });
+    const cur = app.draft.remap ? app.draft.remap[source.id] : undefined;
+    if (group.multi) {
+      const arr = Array.isArray(cur) ? cur : [];
+      if (arr.length === 0) {
+        control.append(el('span', { class: 'remap-default', text: 'Own function' }));
+      } else {
+        const chips = el('div', { class: 'chips' });
+        arr.forEach((t, idx) => {
+          chips.append(el('span', { class: 'chip' }, t,
+            el('button', {
+              type: 'button', title: 'Remove', text: '×',
+              onclick: () => {
+                const next = arr.slice(); next.splice(idx, 1);
+                setPath(app.draft, `remap.${source.id}`, next);
+                markDirty(); renderSettings();
+              },
+            }),
+          ));
+        });
+        control.append(chips);
+      }
+      const full = arr.length >= (group.max_targets || 3);
+      const add = el('select', { class: 'remap-add', disabled: full || null, 'aria-label': `Add target for ${source.label}` });
+      add.append(el('option', { value: '', text: full ? 'Max targets' : '+ add target…' }));
+      for (const t of group.targets || []) {
+        if (!arr.includes(t.id)) add.append(el('option', { value: t.id, text: t.label }));
+      }
+      add.addEventListener('change', () => {
+        if (!add.value) return;
+        const next = arr.slice(); next.push(add.value);
+        setPath(app.draft, `remap.${source.id}`, next);
+        markDirty(); renderSettings();
+      });
+      control.append(add);
+      if (arr.length) {
+        control.append(el('button', {
+          class: 'btn btn-small btn-ghost', text: 'Reset',
+          onclick: () => { setPath(app.draft, `remap.${source.id}`, []); markDirty(); renderSettings(); },
+        }));
+      }
+    } else {
+      const sel = el('select', { 'aria-label': `What ${source.label} does` });
+      const targets = group.targets || [];
+      let has = false;
+      for (const t of targets) {
+        const opt = el('option', { value: t.id, text: t.label });
+        if (String(t.id) === String(cur)) { opt.selected = true; has = true; }
+        sel.append(opt);
+      }
+      if (!has && cur !== undefined) {
+        const opt = el('option', { value: String(cur), text: String(cur) });
+        opt.selected = true; sel.append(opt);
+      }
+      sel.addEventListener('change', () => {
+        setPath(app.draft, `remap.${source.id}`, sel.value);
+        markDirty();
+      });
+      control.append(sel);
+    }
+    row.append(control);
+    grid.append(row);
+  }
+  card.append(grid);
+  return card;
+}
+
+function renderColorsGroup(group) {
+  const card = el('div', { class: 'card settings-group' });
+  card.append(el('div', { class: 'card-head' }, el('div', {},
+    el('h3', { text: group.title }),
+    group.note ? el('p', { class: 'group-note', text: group.note }) : null,
+  )));
+  const grid = el('div', { class: 'color-grid' });
+  for (const zone of group.zones || []) {
+    const zc = el('div', { class: 'zone-card' });
+    zc.append(el('div', { class: 'zone-title' }, zone.label, el('span', { class: 'zone-id', text: `zone ${zone.id}` })));
+    const slots = el('div', { class: 'color-slots' });
+    for (const slot of zone.slots || []) {
+      const hsv = (((app.draft.light || {}).colors || {})[zone.id] || [])[slot.index] || { h: 0, s: 0, v: 100 };
+      const picker = el('input', { type: 'color', value: rgbToHex(hsvToRgb(hsv.h, hsv.s, hsv.v)), 'aria-label': `${zone.label} ${slot.label}` });
+      picker.addEventListener('input', () => {
+        const rgb = hexToRgb(picker.value);
+        const next = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+        const colors = app.draft.light.colors;
+        if (!colors[zone.id]) colors[zone.id] = [];
+        while (colors[zone.id].length <= slot.index) colors[zone.id].push({ h: 0, s: 0, v: 0 });
+        colors[zone.id][slot.index] = next;
+        markDirty();
+      });
+      slots.append(el('label', { class: 'color-slot' }, picker, el('span', { text: slot.label })));
+    }
+    zc.append(slots);
+    grid.append(zc);
+  }
+  card.append(grid);
+  return card;
+}
+
+function renderProfileGroup(group) {
+  const card = el('div', { class: 'card settings-group' });
+  card.append(el('div', { class: 'card-head' }, el('div', {},
+    el('h3', { text: group.title }),
+    group.note ? el('p', { class: 'group-note', text: group.note }) : null,
+  )));
+  const row = el('div', { class: 'profile-row' });
+  const cur = (app.draft.profiles && app.draft.profiles.current) ?? group.current ?? 0;
+  for (let i = 1; i <= (group.total || 0); i++) {
+    row.append(el('button', {
+      class: `btn btn-small profile-btn ${i === cur ? 'active' : ''}`,
+      text: String(i),
+      disabled: app.dirty || null,
+      title: app.dirty ? 'Apply or discard edits first' : `Switch to profile ${i}`,
+      onclick: () => switchProfile(i),
+    }));
+  }
+  card.append(row);
+  return card;
+}
+
+function renderSettings() {
+  const root = $('#settingsRoot');
+  root.innerHTML = '';
+  if (!app.state || !app.state.schema) return;
+  for (const group of app.state.schema.groups || []) {
+    let node = null;
+    if (group.type === 'fields') node = renderFieldsGroup(group);
+    else if (group.type === 'vibration') node = renderVibrationGroup(group);
+    else if (group.type === 'remap') node = renderRemapGroup(group);
+    else if (group.type === 'colors') node = renderColorsGroup(group);
+    else if (group.type === 'profile') node = renderProfileGroup(group);
+    if (node) root.append(node);
+  }
+  renderApplyBar();
+}
+
+async function testVibration() {
+  const v = (app.draft && app.draft.vibration) || {};
+  const left = v.left_grip ?? v.left ?? 50;
+  const right = v.right_grip ?? v.right ?? left;
+  try {
+    await api('/api/test-vibration', { method: 'POST', body: { left, right } });
+    toast('Test pulse sent to the controller.', 'ok', 2200);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function switchProfile(slot) {
+  try {
+    const res = await api('/api/profile', { method: 'POST', body: { slot } });
+    applyStateResponse(res);
+    toast(`Switched to profile ${slot}.`, 'ok', 2200);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function applyChanges() {
+  if (!app.state || !app.dirty) return;
+  const btn = $('#applyBtn');
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Applying…';
+  try {
+    const res = await api('/api/apply', { method: 'POST', body: { patch: app.draft } });
+    applyStateResponse(res);
+    toast('Applied and verified by reading back from the controller.', 'ok');
+    await loadDevices(false).catch(() => {});
+  } catch (e) {
+    toast(e.message, 'error', 6000);
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+}
+
+function discardChanges() {
+  if (!app.state) return;
+  app.draft = clone(app.state.settings);
+  app.dirty = false;
+  renderSettings();
+  toast('Changes discarded.', 'info', 1800);
+}
+
+/* ---------- live input ---------- */
+const LIVE_BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'View', 'Menu', 'Home', 'L3', 'R3', 'Capture', 'M'];
+const LIVE_DPAD = [['up', 'D↑'], ['down', 'D↓'], ['left', 'D←'], ['right', 'D→']];
+
+function renderLive() {
+  const root = $('#liveRoot');
+  root.innerHTML = '';
+  const caps = (app.state && app.state.capabilities) || [];
+  const info = app.state.info;
+  $('#liveFirmware').textContent = info.firmware ? `firmware ${info.firmware}` : '';
+  $('#liveNote').textContent = caps.includes('live_input')
+    ? 'Real-time state from the 0xF4 state reports on the configuration channel. Press buttons and move the sticks.'
+    : 'Live input is not exposed on this configuration connection.';
+  if (!caps.includes('live_input')) {
+    const msg = app.state.info.model_id === 'supernova'
+      ? 'The Super Nova dongle channel carries settings but not live input reports. Games read the controller through the system driver; this app focuses on configuration.'
+      : 'Live input is read by macOS and games through the gamepad identity. The Bluetooth LE GCM configuration channel on firmware 8201 does not stream live input.';
+    root.append(el('div', { class: 'live-unavailable' }, msg));
+    return;
+  }
+  const pad = el('div', { class: 'pad-visual' });
+  const leftStick = el('div', { class: 'stick', style: 'left:30%;top:53%' },
+    el('div', { class: 'stick-dot', id: 'liveStickL' }),
+    el('span', { class: 'stick-label', text: 'Left stick' }),
+  );
+  const rightStick = el('div', { class: 'stick', style: 'left:70%;top:53%' },
+    el('div', { class: 'stick-dot', id: 'liveStickR' }),
+    el('span', { class: 'stick-label', text: 'Right stick' }),
+  );
+  pad.append(leftStick, rightStick);
+  const buttons = el('div', { class: 'live-buttons' });
+  for (const b of LIVE_BUTTONS) buttons.append(el('span', { class: 'live-btn', 'data-btn': b, text: b }));
+  for (const [k, label] of LIVE_DPAD) buttons.append(el('span', { class: 'live-btn', 'data-dpad': k, text: label }));
+  const side = el('div', {});
+  const trig = el('div', { class: 'trigger-bars' });
+  for (const t of ['LT', 'RT']) {
+    trig.append(el('div', { class: 'trigger-line' },
+      el('span', { text: t }),
+      el('div', { class: 'trigger-track' }, el('div', { class: 'trigger-fill', id: `liveTrig${t}` })),
+      el('span', { id: `liveTrigVal${t}`, text: '0', style: 'width:34px;text-align:right;font-family:var(--mono)' }),
+    ));
+  }
+  side.append(trig);
+  const readout = el('div', { class: 'live-readout' });
+  for (const [id, label] of [['lx', 'Left X'], ['ly', 'Left Y'], ['rx', 'Right X'], ['ry', 'Right Y']]) {
+    readout.append(el('div', { class: 'live-metric' }, el('div', { class: 'k', text: label }), el('div', { class: 'v', id: `live_${id}`, text: '0' })));
+  }
+  side.append(readout);
+  root.append(pad, side);
+  root.querySelector('.live-buttons')?.remove();
+  // Add buttons under the pad by wrapping pad + buttons in a column.
+  const leftCol = el('div', {}, pad, buttons);
+  root.innerHTML = '';
+  root.append(leftCol, side);
+  updateLiveUI(app.liveData);
+}
+
+function updateLiveUI(data) {
+  if (!data) return;
+  const st = data.state || data;
+  if (!st || !st.sticks) return;
+  const clamp = (v) => Math.max(-1, Math.min(1, v / 32767));
+  const dotL = $('#liveStickL'), dotR = $('#liveStickR');
+  if (dotL) dotL.style.transform = `translate(calc(-50% + ${(clamp(st.sticks.left.x) * 30).toFixed(1)}px), calc(-50% + ${(-clamp(st.sticks.left.y) * 30).toFixed(1)}px))`;
+  if (dotR) dotR.style.transform = `translate(calc(-50% + ${(clamp(st.sticks.right.x) * 30).toFixed(1)}px), calc(-50% + ${(-clamp(st.sticks.right.y) * 30).toFixed(1)}px))`;
+  for (const b of LIVE_BUTTONS) {
+    const node = document.querySelector(`.live-btn[data-btn="${b}"]`);
+    if (node) node.classList.toggle('on', !!(st.buttons && st.buttons[b]));
+  }
+  for (const [k] of LIVE_DPAD) {
+    const node = document.querySelector(`.live-btn[data-dpad="${k}"]`);
+    if (node) node.classList.toggle('on', !!(st.dpad && st.dpad[k]));
+  }
+  for (const t of ['LT', 'RT']) {
+    const val = (st.triggers && st.triggers[t]) || 0;
+    const fill = document.getElementById(`liveTrig${t}`);
+    const txt = document.getElementById(`liveTrigVal${t}`);
+    if (fill) fill.style.width = `${(val / 255 * 100).toFixed(1)}%`;
+    if (txt) txt.textContent = String(val);
+  }
+  for (const [id, x] of [['lx', st.sticks.left.x], ['ly', st.sticks.left.y], ['rx', st.sticks.right.x], ['ry', st.sticks.right.y]]) {
+    const node = document.getElementById(`live_${id}`);
+    if (node) node.textContent = String(x);
+  }
+  const fw = $('#liveFirmware');
+  if (fw && st.firmware) fw.textContent = `firmware ${st.firmware}`;
+}
+
+function startLive() {
+  stopLive();
+  if (!app.state || !(app.state.capabilities || []).includes('live_input')) return;
+  app.liveTimer = setInterval(async () => {
+    if (app.activeTab !== 'live' || !app.state) { stopLive(); return; }
+    try {
+      const res = await api('/api/live');
+      if (res.available) {
+        app.liveData = res;
+        updateLiveUI(res);
+      }
+    } catch (_) { /* keep polling */ }
+  }, 100);
+}
+function stopLive() {
+  if (app.liveTimer) { clearInterval(app.liveTimer); app.liveTimer = null; }
+}
+
+/* ---------- connection guide ---------- */
+function guideCard(conn, g, current) {
+  const icon = conn === 'bluetooth'
+    ? `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 7 10 10-5 4V3l5 4L7 17"/></svg>`
+    : conn === 'dongle'
+      ? `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 7h2"/></svg>`
+      : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4v6m6-6v6M7 10h10v4a5 5 0 0 1-5 5 5 5 0 0 1-5-5v-4Z"/></svg>`;
+  const card = el('div', { class: `guide-card ${current ? 'current' : ''}` });
+  card.append(el('h3', {}, el('span', { class: 'guide-conn-icon', html: icon }), g.title || conn));
+  const ol = el('ol', { class: 'guide-steps' });
+  for (const step of g.steps || []) ol.append(el('li', { html: highlightKeys(step) }));
+  card.append(ol);
+  if (g.names && g.names.length) {
+    const names = el('div', { class: 'guide-names' });
+    for (const n of g.names) names.append(el('span', { class: 'tag', text: n }));
+    card.append(names);
+  }
+  if (g.mac_notes) card.append(el('div', { class: 'guide-note', text: g.mac_notes }));
+  return card;
+}
+function highlightKeys(text) {
+  return esc(text).replace(/(Home \+ [A-Za-z]+|View \+ Menu|Menu \+ View|B \+ Xbox|Y \+ Home|B \+ Home|A \+ Home|Home \+ A|Home \+ B|Home \+ Y)/g, '<kbd>$1</kbd>');
+}
+
+function renderGuide() {
+  const root = $('#guideRoot');
+  root.innerHTML = '';
+  if (!app.state) return;
+  const info = app.state.info;
+  const guide = info.guide || {};
+  root.append(el('div', { class: 'card', style: 'margin-bottom:16px' },
+    el('div', { class: 'card-head' }, el('div', {},
+      el('h3', { text: `${info.model} — connection & modes` }),
+      el('p', { class: 'muted', text: 'Pick the mode whose name macOS knows; once paired, macOS reconnects automatically.' }),
+    ),
+    isMac() ? el('button', { class: 'btn btn-small', text: 'Open Bluetooth settings', onclick: openBluetoothSettings }) : null),
+    info.notes && info.notes.length ? el('ul', { class: 'model-notes' }, info.notes.map((n) => el('li', { text: n }))) : null,
+  ));
+  const grid = el('div', { class: 'guide-grid' });
+  const curConn = String(info.connection || '').split(' ')[0];
+  const order = ['dongle', 'bluetooth', 'wired'];
+  for (const conn of order) {
+    if (guide[conn]) grid.append(guideCard(conn, guide[conn], curConn === conn));
+  }
+  for (const [conn, g] of Object.entries(guide)) {
+    if (!order.includes(conn)) grid.append(guideCard(conn, g, curConn === conn));
+  }
+  root.append(grid);
+}
+function isMac() { return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''); }
+async function openBluetoothSettings() {
+  try {
+    await api('/api/open-bluetooth', { method: 'POST', body: {} });
+    toast('Opened macOS Bluetooth settings.', 'info', 2000);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+/* ---------- guide-only view ---------- */
+async function showGuideOnly(device) {
+  try {
+    const data = await api('/api/guide?model=' + encodeURIComponent(device.model_id));
+    app.guideOnly = { device, data };
+    app.state = null; app.draft = null; app.dirty = false; app.activeSessionId = null;
+    stopLive();
+    app.activeTab = 'guide';
+    renderGuideOnly();
+    renderDeviceList();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function renderGuideOnly() {
+  const { device, data } = app.guideOnly;
+  $('#emptyState').hidden = true;
+  $('#deviceView').hidden = false;
+  renderHero({ ...(data.model || {}), model: data.model ? data.model.name : device.model, connection: device.connection, transport: device.transport, identity: device.identity, note: device.note }, { guideOnly: true });
+  $('#tabs').hidden = true;
+  $('#guideOnlyBanner').hidden = false;
+  $('#guideOnlyBanner').textContent = device.note || 'This controller is recognized, but full editing is not implemented for it yet. Here is how to connect and use it on macOS.';
+  $('#errorBanner').hidden = true;
+  for (const id of ['settings', 'live', 'guide', 'backup']) {
+    const panel = document.getElementById('tab-' + id);
+    panel.hidden = id !== 'guide';
+  }
+  const root = $('#guideRoot');
+  root.innerHTML = '';
+  const model = data.model || {};
+  if (model.notes && model.notes.length) {
+    root.append(el('div', { class: 'card', style: 'margin-bottom:16px' },
+      el('h3', { text: `${model.name || device.model} notes` }),
+      el('ul', { class: 'model-notes' }, model.notes.map((n) => el('li', { text: n }))),
+    ));
+  }
+  const grid = el('div', { class: 'guide-grid' });
+  const curConn = String(device.connection || '').split(' ')[0];
+  for (const conn of ['dongle', 'bluetooth', 'wired']) {
+    if (model.guide && model.guide[conn]) grid.append(guideCard(conn, model.guide[conn], curConn === conn));
+  }
+  for (const [conn, g] of Object.entries(model.guide || {})) {
+    if (!['dongle', 'bluetooth', 'wired'].includes(conn)) grid.append(guideCard(conn, g, false));
+  }
+  root.append(grid);
+  renderApplyBar();
+}
+
+/* ---------- backup & local profiles ---------- */
+function loadProfiles() {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) { return []; }
+}
+function saveProfiles(list) {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(list)); } catch (_) { toast('Could not save profiles in browser storage.', 'error'); }
+}
+function downloadJson(name, obj) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderBackup() {
+  const root = $('#backupRoot');
+  root.innerHTML = '';
+  if (!app.state) return;
+  const info = app.state.info;
+  const caps = app.state.capabilities || [];
+
+  // Device backup card
+  const backupCard = el('div', { class: 'card' });
+  backupCard.append(el('div', { class: 'card-head' }, el('div', {},
+    el('h3', { text: 'Controller backup' }),
+    el('p', { class: 'muted', text: 'Save every setting block as a JSON file, or restore a backup made on this Mac. Restores verify each write by reading it back before saving.' }),
+  )));
+  const actions = el('div', { class: 'profile-actions' },
+    el('button', { class: 'btn', text: 'Download backup', onclick: downloadBackup }),
+    el('button', { class: 'btn', text: 'Restore from file…', onclick: () => pickFile('restore') }),
+    el('button', { class: 'btn btn-ghost', text: 'Copy backup as JSON', onclick: copyBackup }),
+  );
+  if (caps.includes('factory_reset')) {
+    actions.append(el('button', { class: 'btn btn-danger', text: 'Restore factory defaults…', onclick: factoryReset }));
+  }
+  backupCard.append(actions);
+  backupCard.append(el('p', { class: 'hint', style: 'margin-top:10px', text: 'Backups can contain the controller’s Bluetooth pairing and calibration data for some models — keep them private.' }));
+  root.append(backupCard);
+
+  // Profiles card
+  const profCard = el('div', { class: 'card' });
+  profCard.append(el('div', { class: 'card-head' }, el('div', {},
+    el('h3', { text: 'Local profiles (this Mac)' }),
+    el('p', { class: 'muted', text: 'Save the current editor values under a name, then load or apply them with one click. Stored locally in this browser.' }),
+  )));
+  const nameInput = el('input', { type: 'text', placeholder: 'Profile name (e.g. Racing, FPS)', id: 'profileNameInput' });
+  const form = el('div', { class: 'inline-form' },
+    nameInput,
+    el('button', { class: 'btn btn-primary', text: 'Save current settings', onclick: () => saveProfileFromForm() }),
+  );
+  profCard.append(form);
+  const mine = loadProfiles().filter((p) => p.model_id === info.model_id);
+  const list = el('div', { class: 'profile-list', style: 'margin-top:14px' });
+  if (!mine.length) {
+    list.append(el('p', { class: 'hint', text: 'No profiles saved for this model yet.' }));
+  } else {
+    for (const p of mine) {
+      list.append(el('div', { class: 'profile-item' },
+        el('div', {}, el('span', { class: 'pname', text: p.name }), el('span', { class: 'pdate', text: (p.created || '').replace('T', ' ') })),
+        el('div', { class: 'profile-actions' },
+          el('button', { class: 'btn btn-small', text: 'Load', onclick: () => loadProfile(p) }),
+          el('button', { class: 'btn btn-small btn-primary', text: 'Apply now', onclick: () => applyProfileNow(p) }),
+          el('button', { class: 'btn btn-small btn-danger', text: 'Delete', onclick: () => deleteProfile(p.id) }),
+        ),
+      ));
+    }
+  }
+  profCard.append(list);
+  const extra = el('div', { class: 'profile-actions', style: 'margin-top:14px' },
+    el('button', { class: 'btn btn-small btn-ghost', text: 'Export profiles', onclick: exportProfiles, disabled: !mine.length || null }),
+    el('button', { class: 'btn btn-small btn-ghost', text: 'Import profiles…', onclick: () => pickFile('profiles') }),
+  );
+  profCard.append(extra);
+  root.append(profCard);
+
+  // Model notes / details
+  const detail = el('div', { class: 'card' });
+  detail.append(el('h3', { text: 'Device details' }));
+  const dl = el('dl', { class: 'kv', style: 'margin-top:12px' });
+  const rows = [
+    ['Model', info.model], ['Family', info.family], ['Protocol', info.protocol],
+    ['Connection', info.connection], ['Transport', info.transport], ['Identity', info.identity],
+    ['MAC', info.mac], ['Hardware', info.hardware_version], ['Radio', info.radio_version],
+    ['Firmware', info.firmware], ['Production date', info.production_date], ['GCM version', info.gcm_version],
+    ['Raw version', info.version_raw],
+  ].filter(([, v]) => v !== null && v !== undefined && v !== '');
+  for (const [k, v] of rows) dl.append(el('dt', { text: k }), el('dd', { text: String(v) }));
+  detail.append(dl);
+  root.append(detail);
+}
+
+async function downloadBackup() {
+  try {
+    const res = await api('/api/backup');
+    const name = `gamesir-${app.state.info.model_id}-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+    downloadJson(name, res.backup);
+    toast('Backup downloaded.', 'ok');
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function copyBackup() {
+  try {
+    const res = await api('/api/backup');
+    await navigator.clipboard.writeText(JSON.stringify(res.backup, null, 2));
+    toast('Backup copied to clipboard.', 'ok');
+  } catch (e) { toast('Could not copy backup: ' + e.message, 'error'); }
+}
+function pickFile(mode) {
+  app.fileMode = mode;
+  const input = $('#fileInput');
+  input.value = '';
+  input.click();
+}
+async function handleFilePicked(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  let text;
+  try { text = await file.text(); } catch (e) { toast('Could not read file.', 'error'); return; }
+  let data;
+  try { data = JSON.parse(text); } catch (e) { toast('That file is not valid JSON.', 'error'); return; }
+  if (app.fileMode === 'restore') {
+    try {
+      toast('Restoring backup…', 'info', 1800);
+      const res = await api('/api/restore', { method: 'POST', body: { backup: data } });
+      const st = res.state || res;
+      applyStateResponse({ ...st, session_id: res.session_id || st.session_id, demo: res.demo !== undefined ? res.demo : st.demo });
+      const summary = `Restored. Written: ${(res.written || []).length}, skipped: ${(res.skipped || []).length}, remaining diff: ${Object.keys(res.remaining_diff || {}).length}`;
+      toast(summary, 'ok', 6000);
+    } catch (e) { toast(e.message, 'error', 6000); }
+  } else if (app.fileMode === 'profiles') {
+    const incoming = Array.isArray(data) ? data : (Array.isArray(data.profiles) ? data.profiles : null);
+    if (!incoming) { toast('No profiles found in that file.', 'error'); return; }
+    const current = loadProfiles();
+    const ids = new Set(current.map((p) => p.id));
+    let added = 0;
+    for (const p of incoming) {
+      if (!p || typeof p.name !== 'string' || !p.settings) continue;
+      const copy = clone(p);
+      if (!copy.id || ids.has(copy.id)) copy.id = 'p_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      ids.add(copy.id);
+      current.push(copy); added++;
+    }
+    saveProfiles(current);
+    renderBackup();
+    toast(`Imported ${added} profile${added === 1 ? '' : 's'}.`, 'ok');
+  }
+}
+function saveProfileFromForm() {
+  if (!app.state) return;
+  const input = $('#profileNameInput');
+  const name = (input.value || '').trim() || `${app.state.info.model} profile`;
+  const profiles = loadProfiles();
+  profiles.unshift({
+    id: 'p_' + Math.random().toString(36).slice(2) + Date.now().toString(36),
+    name, model_id: app.state.info.model_id,
+    created: new Date().toISOString().slice(0, 16),
+    settings: clone(app.draft),
+  });
+  saveProfiles(profiles);
+  input.value = '';
+  renderBackup();
+  toast(`Saved profile “${name}”.`, 'ok', 2200);
+}
+function loadProfile(p) {
+  if (!app.state) return;
+  app.draft = clone(p.settings);
+  app.dirty = !deepEqual(app.draft, app.state.settings);
+  setTab('settings');
+  renderSettings();
+  toast(`Loaded “${p.name}” into the editor. Apply to write it to the controller.`, 'info');
+}
+async function applyProfileNow(p) {
+  if (!app.state) return;
+  try {
+    const res = await api('/api/apply', { method: 'POST', body: { patch: p.settings } });
+    applyStateResponse(res);
+    toast(`Applied profile “${p.name}” and verified.`, 'ok');
+  } catch (e) { toast(e.message, 'error', 6000); }
+}
+function deleteProfile(id) {
+  const profiles = loadProfiles().filter((p) => p.id !== id);
+  saveProfiles(profiles);
+  renderBackup();
+  toast('Profile deleted.', 'info', 1800);
+}
+function exportProfiles() {
+  if (!app.state) return;
+  const mine = loadProfiles().filter((p) => p.model_id === app.state.info.model_id);
+  downloadJson(`gamesir-${app.state.info.model_id}-profiles.json`, { format: 'gamesir-mac-profiles/1', profiles: mine });
+  toast('Profiles exported.', 'ok', 2000);
+}
+async function factoryReset() {
+  if (!app.state) return;
+  const ok = window.confirm('Restore the controller’s factory defaults? This overwrites all settings on the pad. Download a backup first if you might want them back.');
+  if (!ok) return;
+  try {
+    const res = await api('/api/reset', { method: 'POST', body: { confirm: true } });
+    applyStateResponse(res);
+    toast('Factory defaults restored.', 'ok');
+  } catch (e) { toast(e.message, 'error', 6000); }
+}
+
+/* ---------- Bluetooth pairing modal ---------- */
+async function openBluetoothModal() {
+  const container = el('div', {});
+  container.append(el('p', { class: 'muted', text: 'Looking for GameSir Bluetooth LE configuration channels (Nova 2 Lite “GameSir-Nova 2 Lite_xxxx” in Android mode).' }));
+  container.append(el('p', { class: 'hint', style: 'margin-top:8px' },
+    'Super Nova and the Nova 2 Lite gamepad identities use classic Bluetooth/HID: pair those in System Settings → Bluetooth. Only the Nova 2 Lite BLE GCM channel can be configured wirelessly from this app.'));
+  const list = el('div', { class: 'scan-list' }, el('div', { class: 'hint' }, el('span', { class: 'spinner' }), 'Scanning…'));
+  container.append(list);
+  showModal('Pair over Bluetooth', container);
+  try {
+    const res = await api('/api/bluetooth/scan?timeout=6');
+    list.innerHTML = '';
+    if (!res.devices.length) {
+      list.append(el('p', { class: 'hint', text: 'No config channel found. On the Nova 2 Lite: turn it off, hold Home + A for 2 seconds until the light flashes yellow, then scan again.' }));
+      return;
+    }
+    for (const d of res.devices) {
+      list.append(el('div', { class: 'scan-item' },
+        el('div', {}, el('div', { class: 'scan-name', text: d.name || 'Unnamed GameSir device' }), el('div', { class: 'scan-addr', text: `${d.address}${d.rssi != null ? ' · RSSI ' + d.rssi : ''}` })),
+        el('button', { class: 'btn btn-small btn-primary', text: 'Connect', onclick: () => connectBluetooth(d.address) }),
+      ));
+    }
+  } catch (e) {
+    list.innerHTML = '';
+    list.append(el('p', { class: 'banner banner-error', text: e.message }));
+    list.append(el('p', { class: 'hint', text: 'Bluetooth LE needs the bleak package (pip install bleak) and Bluetooth permission for the terminal/Python on macOS.' }));
+  }
+}
+async function connectBluetooth(address) {
+  closeModal();
+  toast('Connecting over Bluetooth LE…', 'info', 2000);
+  try {
+    const res = await api('/api/bluetooth/connect', { method: 'POST', body: { address } });
+    applyStateResponse(res);
+    await loadDevices(true).catch(() => {});
+    toast('Connected over Bluetooth and read settings.', 'ok');
+  } catch (e) { toast(e.message, 'error', 6000); }
+}
+
+/* ---------- model guide modal ---------- */
+async function openModelGuide(modelId) {
+  try {
+    const data = await api('/api/guide?model=' + encodeURIComponent(modelId));
+    const m = data.model;
+    const body = el('div', {});
+    if (m) {
+      body.append(el('p', { class: 'muted', text: `${m.family} · ${m.protocol} protocol · ${m.config === 'full' ? 'full settings supported' : 'connection guidance only'}` }));
+      if (m.notes && m.notes.length) body.append(el('ul', { class: 'model-notes' }, m.notes.map((n) => el('li', { text: n }))));
+    }
+    const grid = el('div', { class: 'guide-grid', style: 'margin-top:14px' });
+    for (const conn of ['dongle', 'bluetooth', 'wired']) {
+      if (data.guide[conn]) grid.append(guideCard(conn, data.guide[conn], false));
+    }
+    for (const [conn, g] of Object.entries(data.guide)) {
+      if (!['dongle', 'bluetooth', 'wired'].includes(conn)) grid.append(guideCard(conn, g, false));
+    }
+    body.append(grid);
+    if (isMac()) {
+      body.append(el('div', { style: 'margin-top:14px' },
+        el('button', { class: 'btn btn-small', text: 'Open macOS Bluetooth settings', onclick: () => { closeModal(); openBluetoothSettings(); } })));
+    }
+    showModal(m ? m.name + ' — pairing guide' : 'Pairing guide', body);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+/* ---------- master render ---------- */
+function renderAll() {
+  if (app.guideOnly) { renderGuideOnly(); return; }
+  if (!app.state) {
+    $('#deviceView').hidden = true;
+    $('#emptyState').hidden = false;
+    renderApplyBar();
+    return;
+  }
+  $('#emptyState').hidden = true;
+  $('#deviceView').hidden = false;
+  $('#tabs').hidden = false;
+  $('#guideOnlyBanner').hidden = true;
+  const info = app.state.info;
+  renderHero({ ...info, demo: app.state.demo }, { capabilities: app.state.capabilities || [] });
+  updateTabs();
+  const hasLive = (app.state.capabilities || []).includes('live_input');
+  if (app.activeTab === 'live' && !hasLive) app.activeTab = 'settings';
+  if (app.activeTab === 'backup' && !(app.state.capabilities || []).includes('backup')) app.activeTab = 'settings';
+  setTab(app.activeTab);
+  renderSettings();
+  renderLive();
+  renderGuide();
+  if (app.activeTab === 'backup') renderBackup();
+}
+
+/* ---------- events ---------- */
+async function toggleDemo() {
+  try {
+    const res = await api('/api/demo', { method: 'POST', body: { enabled: !app.demo } });
+    app.devices = res.devices || [];
+    app.demo = !!res.demo;
+    $('#demoPill').hidden = !app.demo;
+    $('#demoBtn').textContent = app.demo ? 'Exit demo' : 'Demo';
+    if (app.demo) {
+      app.guideOnly = null;
+      const active = app.devices.find((d) => d.active);
+      if (active) {
+        await loadState(active.session_id);
+      }
+      toast('Demo mode: simulated Super Nova and Nova 2 Lite loaded.', 'info');
+    } else {
+      app.state = null; app.draft = null; app.dirty = false; app.activeSessionId = null; app.guideOnly = null;
+      renderAll();
+      await loadDevices(true);
+      toast('Demo mode off.', 'info', 1800);
+    }
+    renderDeviceList();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function wireEvents() {
+  $('#refreshBtn').addEventListener('click', async () => {
+    await loadDevices(true);
+    if (app.state) await loadState(app.activeSessionId);
+    await refreshSystem();
+    toast('Rescanned USB controllers.', 'info', 1800);
+  });
+  $('#demoBtn').addEventListener('click', toggleDemo);
+  $('#emptyDemoBtn').addEventListener('click', () => { if (!app.demo) toggleDemo(); });
+  $('#emptyGuideBtn').addEventListener('click', () => openModelGuide('supernova'));
+  $('#scanBtBtn').addEventListener('click', openBluetoothModal);
+  $('#applyBtn').addEventListener('click', applyChanges);
+  $('#discardBtn').addEventListener('click', discardChanges);
+  $('#fileInput').addEventListener('change', handleFilePicked);
+  $('#tabs').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.tab');
+    if (!btn || btn.disabled) return;
+    setTab(btn.dataset.tab);
+  });
+  $('#modalRoot').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-close]')) closeModal();
+  });
+  window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeModal(); });
+  window.addEventListener('beforeunload', (ev) => {
+    if (app.dirty) { ev.preventDefault(); ev.returnValue = ''; }
+  });
+}
+
+async function boot() {
+  wireEvents();
+  try {
+    const ping = await api('/api/ping');
+    app.demo = !!ping.demo;
+  } catch (e) {
+    toast(e.message, 'error', 8000);
+  }
+  try {
+    const models = await api('/api/models');
+    app.models = models.models || [];
+  } catch (_) { app.models = []; }
+  renderModelList();
+  await refreshSystem();
+  await loadDevices(true);
+  // Poll for hot-plugged controllers so the app connects seamlessly.
+  setInterval(() => {
+    if (!document.hidden && !app.guideOnly) {
+      loadDevices(false).catch(() => {});
+    }
+  }, 2500);
+}
+
+boot();

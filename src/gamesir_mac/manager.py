@@ -1,0 +1,437 @@
+"""Controller discovery and active-session management."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from . import registry
+from .devices.base import DeviceError, Session
+from .devices.nova2lite import Nova2LiteSession
+from .devices.supernova import SuperNovaSession
+from .protocols import supernova as sn
+from .simulator import make_demo_sessions
+from .transports import ble, hid_usb
+
+
+class Manager:
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._sessions: dict[str, Session] = {}
+        self._manual: set[str] = set()
+        self._guide_detected: list[dict[str, Any]] = []
+        self._active_id: str | None = None
+        self._demo = False
+        self._warnings: list[str] = []
+        self._last_scan = 0.0
+        self._scan_interval = 1.5
+        self._hid_available: bool | None = None
+
+    # -- helpers -----------------------------------------------------------
+
+    @property
+    def demo(self) -> bool:
+        return self._demo
+
+    def _add_warning(self, text: str) -> None:
+        if text and text not in self._warnings:
+            self._warnings.append(text)
+            del self._warnings[:-6]
+
+    def _pick_active(self) -> None:
+        if self._active_id in self._sessions:
+            return
+        self._active_id = next(iter(self._sessions), None)
+
+    # -- demo --------------------------------------------------------------
+
+    def start_demo(self) -> list[dict[str, Any]]:
+        with self._lock:
+            self.stop_demo()
+            self._demo = True
+            for session in make_demo_sessions():
+                ident = session.info()["id"]
+                self._sessions[ident] = session
+                self._manual.add(ident)
+            self._active_id = next(iter(self._sessions), None)
+            return self.list_devices(force=True)
+
+    def stop_demo(self) -> None:
+        with self._lock:
+            if not self._demo:
+                return
+            for sid, session in list(self._sessions.items()):
+                session.close()
+                self._sessions.pop(sid, None)
+            self._manual.clear()
+            self._demo = False
+            self._active_id = None
+            self._guide_detected = []
+
+    # -- USB scan ----------------------------------------------------------
+
+    def _scan_usb_locked(self) -> None:
+        if self._demo:
+            return
+        self._guide_detected = []
+        if not hid_usb.hidapi_installed():
+            self._hid_available = False
+            self._add_warning(
+                "USB HID support is not installed (python3 -m pip install hidapi). "
+                "Demo mode and connection guides still work."
+            )
+            return
+        try:
+            supernova_entries = hid_usb.find_supernova_dongle_usb()
+            nova_entries = hid_usb.find_nova2lite_usb()
+            all_hid = hid_usb.enumerate_hid(hid_usb.VID, 0)
+            self._hid_available = True
+        except Exception as exc:
+            self._hid_available = False
+            self._add_warning(f"USB scan failed: {exc}")
+            return
+
+        present: set[str] = set()
+        # Super Nova dongle (shared PID 0x103E: ask the device who it is).
+        # The dongle exposes several HID collections; try them until the
+        # vendor 0xFFA0 collection answers. Keep at most one Super Nova open.
+        sn_found = False
+        sn_tarantula = False
+        sn_error: str | None = None
+        for entry in supernova_entries:
+            if sn_found:
+                break
+            sid = f"supernova:dongle:{entry['path_str']}"
+            if sid in self._sessions:
+                present.add(sid)
+                sn_found = True
+                break
+            link = None
+            try:
+                link = hid_usb.SuperNovaHidLink.open(entry["path"])
+                session = SuperNovaSession(
+                    link,
+                    connection="dongle",
+                    identity="3537:103E",
+                    transport_name="USB HID 0xFFA0 (2.4 GHz dongle)",
+                )
+                session._ensure_verified()
+                self._sessions[sid] = session
+                present.add(sid)
+                sn_found = True
+            except DeviceError as exc:
+                if link is not None:
+                    link.close()
+                if "not a Super Nova" in str(exc):
+                    sn_tarantula = True
+                    sn_error = str(exc)
+                    break
+                sn_error = str(exc)
+            except Exception as exc:
+                if link is not None:
+                    link.close()
+                sn_error = str(exc)
+        if not sn_found and sn_tarantula:
+            first = supernova_entries[0]["path_str"] if supernova_entries else "0"
+            self._guide_detected.append(
+                {
+                    "id": f"guide:tarantula_pro:{first}",
+                    "model_id": "tarantula_pro",
+                    "guide_only": True,
+                    "transport": "USB HID 0xFFA0 (shared dongle PID)",
+                    "identity": "3537:103E",
+                    "note": sn_error or "Shared dongle PID answered as a non-Super-Nova device.",
+                }
+            )
+        elif not sn_found and sn_error:
+            self._add_warning(f"Super Nova dongle found but not readable: {sn_error}")
+
+        # Nova 2 Lite over USB cable or 2.4 GHz dongle.
+        for entry in nova_entries:
+            pid = int(entry.get("product_id", 0))
+            connection = "wired" if pid == 0x100F else "dongle"
+            sid = f"nova2lite:usb:{entry['path_str']}"
+            if sid in self._sessions:
+                present.add(sid)
+                continue
+            transport = None
+            try:
+                transport = hid_usb.GcmHidTransport.open(entry["path"])
+                session = Nova2LiteSession(
+                    transport,
+                    kind="usb",
+                    connection=connection,
+                    identity=f"3537:{pid:04X}",
+                )
+                session._open_info()
+                self._sessions[sid] = session
+                present.add(sid)
+            except Exception as exc:
+                if transport is not None:
+                    transport.close()
+                self._add_warning(
+                    f"Nova 2 Lite channel found ({pid:04x}) but could not be opened: {exc}"
+                )
+
+        # Drop auto-discovered sessions that disappeared (keep BLE/manual ones).
+        for sid in list(self._sessions):
+            if sid in self._manual:
+                continue
+            if sid not in present:
+                try:
+                    self._sessions[sid].close()
+                except Exception:
+                    pass
+                self._sessions.pop(sid, None)
+
+        # Guide-only entries for other GameSir USB devices.
+        guides = list(self._guide_detected)
+        seen_model: set[str] = set()
+        for entry in all_hid:
+            vid = int(entry.get("vendor_id", 0))
+            pid = int(entry.get("product_id", 0))
+            if vid != hid_usb.VID:
+                continue
+            candidates = registry.find_models_for_pid(pid)
+            if not candidates:
+                continue
+            model = candidates[0][0]
+            if model.id == "supernova" and any(
+                s for s in self._sessions if s.startswith("supernova:")
+            ):
+                continue
+            if model.id == "nova2lite" and any(
+                s for s in self._sessions if s.startswith("nova2lite:usb:")
+            ):
+                continue
+            key = model.id
+            if key in seen_model:
+                continue
+            if any(g.get("model_id") == model.id for g in guides):
+                continue
+            seen_model.add(key)
+            guides.append(
+                {
+                    "id": f"guide:{model.id}:{pid:04x}",
+                    "model_id": model.id,
+                    "guide_only": True,
+                    "transport": "USB HID",
+                    "identity": f"3537:{pid:04X}" if vid == hid_usb.VID else f"{vid:04X}:{pid:04X}",
+                    "product": entry.get("product_string") or "",
+                    "note": "Connection guidance available. Full editing for this model is not implemented yet.",
+                }
+            )
+        self._guide_detected = guides
+        self._pick_active()
+
+    def _maybe_scan(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._last_scan < self._scan_interval:
+            return
+        self._last_scan = now
+        self._scan_usb_locked()
+
+    # -- devices list ------------------------------------------------------
+
+    def list_devices(self, force: bool = False) -> list[dict[str, Any]]:
+        with self._lock:
+            if not self._demo:
+                self._maybe_scan(force=force)
+            items: list[dict[str, Any]] = []
+            for sid, session in list(self._sessions.items()):
+                try:
+                    info = session.info()
+                except Exception as exc:
+                    self._add_warning(f"Lost controller {sid}: {exc}")
+                    continue
+                items.append(
+                    {
+                        "id": info["id"],
+                        "session_id": sid,
+                        "model_id": info["model_id"],
+                        "model": info["model"],
+                        "connection": info["connection"],
+                        "transport": info["transport"],
+                        "identity": info["identity"],
+                        "battery": info.get("battery"),
+                        "charging": info.get("charging", False),
+                        "firmware": info.get("firmware"),
+                        "config": info.get("config", "guide"),
+                        "guide_only": False,
+                        "active": sid == self._active_id,
+                        "demo": self._demo,
+                    }
+                )
+            for g in self._guide_detected:
+                model = registry.MODEL_BY_ID.get(g["model_id"])
+                items.append(
+                    {
+                        "id": g["id"],
+                        "session_id": g["id"],
+                        "model_id": g["model_id"],
+                        "model": model.name if model else g["model_id"],
+                        "connection": "usb",
+                        "transport": g.get("transport", "USB HID"),
+                        "identity": g.get("identity", ""),
+                        "battery": None,
+                        "charging": False,
+                        "firmware": None,
+                        "config": "guide",
+                        "guide_only": True,
+                        "active": False,
+                        "demo": False,
+                        "note": g.get("note", ""),
+                    }
+                )
+            return items
+
+    def select(self, sid: str) -> dict[str, Any]:
+        with self._lock:
+            if sid in self._sessions:
+                self._active_id = sid
+            return self.list_devices(force=False)
+
+    def active_session(self) -> Session:
+        with self._lock:
+            self._pick_active()
+            if self._active_id is None or self._active_id not in self._sessions:
+                raise DeviceError("No controllable GameSir controller is connected.")
+            return self._sessions[self._active_id]
+
+    # -- session operations ------------------------------------------------
+
+    def state(self, sid: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if sid:
+                self.select(sid)
+            session = self.active_session()
+            state = session.state()
+            state["session_id"] = self._active_id
+            state["demo"] = self._demo
+            return state
+
+    def apply(self, patch: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            session = self.active_session()
+            state = session.apply(patch)
+            state["session_id"] = self._active_id
+            state["demo"] = self._demo
+            return state
+
+    def test_vibration(self, left: int, right: int) -> dict[str, Any]:
+        with self._lock:
+            return self.active_session().test_vibration(left, right)
+
+    def live(self) -> dict[str, Any]:
+        with self._lock:
+            if self._active_id is None:
+                return {"available": False}
+            session = self._sessions.get(self._active_id)
+            if session is None:
+                return {"available": False}
+            data = session.live()
+            return {"available": data is not None, "state": data}
+
+    def backup(self) -> dict[str, Any]:
+        with self._lock:
+            return self.active_session().backup()
+
+    def restore(self, backup: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            result = self.active_session().restore(backup)
+            result["session_id"] = self._active_id
+            result["demo"] = self._demo
+            return result
+
+    def reset_defaults(self) -> dict[str, Any]:
+        with self._lock:
+            state = self.active_session().reset_defaults()
+            state["session_id"] = self._active_id
+            state["demo"] = self._demo
+            return state
+
+    def switch_profile(self, slot: int) -> dict[str, Any]:
+        with self._lock:
+            state = self.active_session().switch_profile(slot)
+            state["session_id"] = self._active_id
+            state["demo"] = self._demo
+            return state
+
+    # -- Bluetooth ---------------------------------------------------------
+
+    def scan_bluetooth(self, timeout: float = 6.0) -> list[dict[str, Any]]:
+        try:
+            return ble.scan_gcm(timeout=min(max(timeout, 2.0), 15.0))
+        except Exception as exc:
+            raise DeviceError(str(exc)) from exc
+
+    def connect_bluetooth(self, address: str) -> dict[str, Any]:
+        address = (address or "").strip()
+        if not address:
+            raise DeviceError("No Bluetooth address given")
+        sid = f"nova2lite:ble:{address}"
+        with self._lock:
+            if sid in self._sessions:
+                self._active_id = sid
+                return self.state(sid)
+        transport = None
+        try:
+            transport = ble.BleGcmTransport(address)
+            transport.open()
+            session = Nova2LiteSession(
+                transport,
+                kind="ble",
+                connection="bluetooth",
+                identity=address,
+            )
+            session._open_info()
+        except Exception as exc:
+            if transport is not None:
+                transport.close()
+            raise DeviceError(str(exc)) from exc
+        with self._lock:
+            self._sessions[sid] = session
+            self._manual.add(sid)
+            self._active_id = sid
+            return self.state(sid)
+
+    def disconnect_manual(self, sid: str) -> list[dict[str, Any]]:
+        with self._lock:
+            if sid in self._manual:
+                self._manual.discard(sid)
+                session = self._sessions.pop(sid, None)
+                if session:
+                    session.close()
+                if self._active_id == sid:
+                    self._active_id = None
+                    self._pick_active()
+            return self.list_devices(force=True)
+
+    # -- system info / guides ---------------------------------------------
+
+    def system_info(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "demo": self._demo,
+                "warnings": list(self._warnings),
+                "hid_available": self._hid_available,
+                "hid_devices": _safe_usage_report(),
+                "guide_ids": [m.id for m in registry.MODELS],
+            }
+
+    def guide(self, model_id: str | None = None) -> dict[str, Any]:
+        if model_id and model_id in registry.MODEL_BY_ID:
+            model = registry.MODEL_BY_ID[model_id]
+            return {"model": model.to_dict(), "guide": model.guide}
+        return {"model": None, "guide": registry.default_guide()}
+
+    def models(self) -> list[dict[str, Any]]:
+        return [m.to_dict() for m in registry.MODELS]
+
+
+def _safe_usage_report() -> str:
+    try:
+        return hid_usb.usage_page_report()
+    except Exception as exc:
+        return f"USB diagnostic unavailable: {exc}"

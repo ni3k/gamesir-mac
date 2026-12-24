@@ -1,0 +1,135 @@
+# GameSir Mac
+
+An unofficial, macOS-first companion for GameSir controllers: connection/pairing guidance for every family, and a full settings editor for the **Super Nova** and **Nova 2 Lite** without Windows, a VM, or GameSir Connect.
+
+The app runs a tiny local web server on `127.0.0.1`, opens a control panel in your browser, and talks to the controller through `hidapi` (USB HID) and `bleak` (Bluetooth LE). Everything stays on your Mac; there is no telemetry and no network access required at runtime.
+
+![GameSir Mac settings panel](docs/screenshot.png)
+
+## What you get
+
+| Controller | Connection | Status |
+|---|---|---|
+| **Super Nova** (T4NPro / “NovaPro”) | 2.4 GHz dongle (`3537:103E`) | **Full settings** — stick & trigger dead zones, button remapping, vibration + test pulse, lighting brightness/speed/effects and per-zone HSV colours, battery, verified writes, backup/restore |
+| Super Nova | USB-C (`100E` / DS4 `054C:09CC`) | Play + charging. Cable is input-only for configuration; settings stored on-board still apply |
+| Super Nova | Bluetooth (DS4 / Switch / Android identity) | Natively supported by macOS as DualShock 4 or Switch Pro Controller; macOS auto-reconnects once paired. Settings from the dongle follow the pad |
+| **Nova 2 Lite** (T4N2) | USB-C (`3537:100F`) or 2.4 GHz dongle (`3537:1098`) | **Full settings** — 10 dead zones, feature toggles, 19-button multi-target remap, vibration, Home light, quick triggers, live input view, backup/restore/factory reset |
+| Nova 2 Lite | Bluetooth LE config channel (`GameSir-Nova 2 Lite_xxxx`, GCM 0x8650) | **Full wireless config** — dead zones, features, L4/R4 remap, vibration, lighting, quick triggers, profile slot, auto-sleep, battery, backup/restore |
+| Nova 2 Lite | USB/dongle green (Xbox) mode | Configuration works; for native macOS games switch to blue (DualShock 4) or red (Switch) mode, or run through Steam |
+| All other GameSir families | — | USB identity detection + per-model pairing/mode guide (button combos, Bluetooth names, macOS notes). Full editing for them is on the roadmap |
+
+**Demo mode** (`Demo` button or `--demo`) loads simulated Super Nova and Nova 2 Lite controllers so you can explore every screen without hardware.
+
+## Install on a MacBook
+
+Requirements: Python 3.10+ (Homebrew `brew install python`, or python.org) and macOS 12+.
+
+1. Copy this folder to the MacBook (or clone it there).
+2. In Terminal:
+
+   ```sh
+   cd gamesir-mac
+   sh scripts/install-macos.sh
+   ```
+
+   This creates a private venv in `~/.local/share/gamesir-mac/venv`, installs `hidapi` and `bleak`, adds `~/.local/bin/gamesir-mac`, and makes **GameSir Mac.app** in `~/Applications`.
+3. Open **GameSir Mac** from Spotlight/Launchpad, or run `gamesir-mac` in Terminal.
+
+The first time macOS asks whether Terminal/Python may access Bluetooth, allow it (needed only for Nova 2 Lite Bluetooth LE configuration). USB HID needs no permission prompt and no kext.
+
+Try it with simulated controllers: `gamesir-mac --demo`.
+
+Diagnostics: `gamesir-mac --doctor` prints every GameSir USB HID collection and whether it is controllable. Uninstall with `sh scripts/install-macos.sh --uninstall`.
+
+## Connect your controller
+
+### Super Nova (Nova / Super Nova)
+
+- **Configure + play over the 2.4 GHz dongle:** set the rear switch to **2.4 GHz**, plug the receiver directly into the Mac, press **Home** to power on, wait for the link light, then open GameSir Mac. It appears automatically and every setting is editable.
+- **Play wirelessly with native macOS support:** set the switch to **Bluetooth**, press Home, then hold **Home + B** until channels 2–4 flash quickly for PC/Apple (DualShock 4) mode — or **Home + Y** for Switch mode. Connect “Wireless Controller” or “Pro Controller” in **System Settings → Bluetooth**. macOS reconnects it automatically later.
+- **USB-C cable:** a cold plug-in normally enumerates as a DualShock 4 (`054C:09CC`), which macOS reads natively. If it enumerates as XInput (`3537:100E`), macOS has no system driver; use Steam or Bluetooth. The cable is not a configuration channel for this model.
+- Note: settings are stored on the controller, so changes made over the dongle carry over to Bluetooth and cable play.
+
+### Nova 2 Lite
+
+- **Configure + play over USB-C:** plug a data cable in, then hold **View + Menu** for 2 seconds until the Home light is **green** (PC/Xbox mode). GameSir Mac finds `3537:100F`. For games outside Steam, hold **View + Menu** again until the light is **blue** (DualShock 4, native macOS gamepad) or **red** (Switch mode, Pro Controller). Settings stay on-board.
+- **Configure + play over the 2.4 GHz dongle:** plug in the receiver, turn the pad on, make sure the light is green. It appears as `3537:1098` with the same settings as the cable.
+- **Wireless configuration over Bluetooth LE:** with the pad off, hold **Home + A** for 2 seconds until the light flashes yellow (Android mode). Click **Pair over Bluetooth** in GameSir Mac and connect the `GameSir-Nova 2 Lite_xxxx` entry (the BLE GCM config channel). The classic gamepad identity (`GameSir-Nova 2 Lite`) is paired as usual in System Settings → Bluetooth.
+- **Live input** is shown in the app over USB/dongle. Over Bluetooth LE the config channel on firmware 8201 doesn't stream live input.
+
+### Everything else
+
+Use the **Pairing guides** list in the sidebar for per-model button combinations (G7 Pro XBox hidden Bluetooth Xbox mode, Cyclone 2, Tarantula, Nova Lite, G7 SE, etc.) and macOS compatibility notes. Recognized GameSir USB devices show up under **Controllers** as “Guide only”.
+
+## Using the app
+
+- **Settings** — changes stay local in the editor until you press **Apply to controller**. Every write is read back and verified; on a mismatch or failure the original value is restored and nothing is saved (Super Nova blocks are only committed with GameSir's `save_config_page` after all writes verify).
+- **Live input** — real-time sticks, triggers, D-pad and buttons decoded from the Nova 2 Lite's `0xF4` reports. One-click **Send test pulse** previews vibration.
+- **Connect & modes** — step-by-step instructions for every connection type, tailored to your model, with a shortcut to macOS Bluetooth settings.
+- **Profiles & backup** — download/copy a full controller backup, restore from a file with rollback, restore factory defaults (Nova 2 Lite), save unlimited named local profiles, load them into the editor, apply with one click, export/import JSON.
+- **Hot-plug friendly** — the sidebar polls USB every few seconds and connects automatically when a supported controller appears. Launching the app while it is already running just re-opens the existing panel.
+
+### Safety rails
+
+- The Super Nova dongle's USB ID `0x103E` is shared with the Tarantula Pro. GameSir Mac always asks the pad for its device type and **refuses to write unless it reports type 3 (Super Nova)**.
+- Choices known to be dangerous on this firmware are blocked: outer stick dead zone above 25% on Nova 2 Lite (firmware 8201 overflows), toggles the firmware ignores over USB, remapping buttons the connection doesn't expose, and dead zones past a curve's end point.
+- **No firmware flashing.** This app deliberately does not enter update mode or write flash. Use GameSir's official Windows app or PadSquire for firmware updates.
+- Only loopback HTTP is exposed; API calls need a random launch token and the `Host` header must be loopback.
+
+## CLI
+
+```sh
+gamesir-mac                 # start UI and open the browser
+gamesir-mac --demo          # start with simulated controllers
+gamesir-mac --no-open       # start UI without opening a browser
+gamesir-mac --doctor        # print USB HID diagnostics
+gamesir-mac --scan-bt       # scan for BLE config channels and exit
+gamesir-mac --port 8765     # fixed port
+gamesir-mac --new           # force a second instance
+```
+
+## Development and tests
+
+```sh
+cd gamesir-mac
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+The suite has ~45 tests covering GCM framing, Super Nova capture-backed byte layouts (including GameSir Connect capture cases), read-back verification and rollback, backups, both simulators, the registry and the HTTP server/UI assets. No hardware is needed. The JavaScript is dependency-free; run `node --check src/gamesir_mac/web/app.js` for a syntax check.
+
+To work on the UI without installing: `PYTHONPATH=src python3 -m gamesir_mac.cli --demo`.
+
+Project layout:
+
+```
+src/gamesir_mac/
+  protocols/gcm.py         GCM framing + commands (Nova 2 Lite) and Super Nova framing helpers
+  protocols/supernova.py   Super Nova (T4NPro) request/reply protocol + layouts
+  transports/hid_usb.py    hidapi transports for both USB config channels
+  transports/ble.py        bleak transport for Nova 2 Lite BLE GCM
+  devices/supernova.py     verified read-modify-write session
+  devices/nova2lite.py     GCM session (USB + BLE)
+  simulator.py             in-memory controllers used by demo mode and tests
+  registry.py              model/PID table and pairing guides
+  manager.py               discovery, hot-plug, active session, Bluetooth
+  server.py, cli.py        loopback HTTP server + command line
+  web/                     single-page UI (vanilla JS/CSS, offline)
+docs/PROTOCOL.md           reverse-engineering report and protocol reference
+docs/MODELS.md             model/PID/status table
+docs/SOURCES.md            prior art and attribution
+```
+
+## Known limitations
+
+- Configuration is implemented for **Super Nova** and **Nova 2 Lite**. Other families are recognized for connection guidance only.
+- No firmware updates (intentional).
+- Super Nova live input isn't exposed on the dongle's config channel; the Live tab explains this. Nova 2 Lite live input works over USB/dongle, not over the BLE config channel.
+- Super Nova lighting colour writes follow the captured block layout (read-modify-write, verified, rollback) but were not individually hardware-tested in this build; back up first. Vibration/remap/dead zone writes use the verified layouts.
+- macOS Bluetooth permissions are granted per host app (Terminal, iTerm, the .app launcher). If scanning fails, check **System Settings → Privacy & Security → Bluetooth**.
+- `hidapi` opens a HID collection exclusively on macOS. Close GameSir Connect (in a VM) or other tools while using the app.
+
+## Credits and license
+
+Built by studying GameSir Connect 1.14.5 and public interoperability reverse-engineering notes; see [docs/SOURCES.md](docs/SOURCES.md) and [docs/PROTOCOL.md](docs/PROTOCOL.md). No GameSir code, firmware, or assets are included. This project is not affiliated with or endorsed by GameSir.
+
+Licensed under **AGPL-3.0-or-later** (see `LICENSE`). The protocol work builds on AGPL-licensed PadSquire notes and MIT-licensed Deadband/gamesir-hid research; attribution is in docs/SOURCES.md.
