@@ -594,6 +594,14 @@ def light_v2_strip_set(left: tuple[int, int, int], center: tuple[int, int, int],
 
 def light_v2_strip_parse(reply: bytes) -> dict:
     r = bytes(reply)
+    # Replies are normally 16 bytes; accept a 19-byte padded form too and
+    # trim trailing zero padding when present.
+    for n in (16, 19):
+        if len(r) >= n and r[n - 1] == checksum(r[: n - 1]):
+            r = r[:n]
+            break
+    else:
+        r = r.rstrip(b"\x00")
     if len(r) < 15 or r[0] != CMD_LIGHTING or r[1] != LIGHT_V2_STRIP_SUBTYPE:
         raise ProtocolError("not a V2 strip lighting reply")
     if r[-1] != checksum(r[:-1]):
