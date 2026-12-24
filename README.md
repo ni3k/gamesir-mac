@@ -12,7 +12,7 @@ The app runs a tiny local web server on `127.0.0.1`, opens a control panel in yo
 |---|---|---|
 | **Super Nova** (T4NPro / “NovaPro”) | 2.4 GHz dongle (`3537:103E`) | **Full settings** — stick & trigger dead zones, button remapping, vibration + test pulse, lighting brightness/speed/effects and per-zone HSV colours, battery, verified writes, backup/restore |
 | Super Nova | USB-C (`100E` / DS4 `054C:09CC`) | Play + charging on macOS. GameSir Connect on Windows also lists a wired config mode (`0x100E`, usage page `0xFFFF`); macOS hasn't exposed that vendor channel in our tests yet. Settings stored on-board still apply |
-| Super Nova | Bluetooth | **DS4/Switch modes** are native macOS gamepads (input + test only). **Android mode** (`GameSir-Nova Pro`, hold Home + A) exposes the GCM settings channel via **Pair over Bluetooth** (dead zones, features, vibration, remaps, strip lighting, auto-sleep). Settings from the dongle follow the pad |
+| Super Nova | Bluetooth | **DS4/Switch modes** are native macOS gamepads (input + test only). **Android mode** (`GameSir-Nova Pro`, hold Home + A) exposes the GCM settings channel via **Pair over Bluetooth** (dead zones, features, vibration, remaps, strip lighting, auto-sleep, battery). **Test** reads both Android-mode and DS4 gamepads through the browser Gamepad API |
 | **Nova 2 Lite** (T4N2) | USB-C (`3537:100F`) or 2.4 GHz dongle (`3537:1098`) | **Full settings** — 10 dead zones, feature toggles, 19-button multi-target remap, vibration, Home light, quick triggers, live input view, backup/restore/factory reset |
 | Nova 2 Lite | Bluetooth LE config channel (`GameSir-Nova 2 Lite_xxxx`, GCM 0x8650) | **Full wireless config** — dead zones, features, L4/R4 remap, vibration, lighting, quick triggers, profile slot, auto-sleep, battery, backup/restore |
 | Nova 2 Lite | USB/dongle green (Xbox) mode | Configuration works; for native macOS games switch to blue (DualShock 4) or red (Switch) mode, or run through Steam |
@@ -63,7 +63,7 @@ A controller paired in Bluetooth **DualShock 4 / Switch Pro / Xbox** mode is a n
 
 - GameSir Mac now lists Bluetooth-connected gamepads under **Controllers** with **Connected · Input only** and the relevant instructions. Click it to read how to configure that model.
 - **Nova 2 Lite:** configure over USB-C / 2.4 GHz dongle (green mode), or pair the separate BLE channel `GameSir-Nova 2 Lite_xxxx` in Android mode (`Home + A`, yellow flash) using **Pair over Bluetooth**.
-- **Super Nova:** configure over the 2.4 GHz dongle or Bluetooth Android mode (`GameSir-Nova Pro`, hold Home + A, connect via **Pair over Bluetooth** — don't pair it in System Settings first). DS4/Switch modes are input-only; use **Test** in DS4 mode. USB-C configuration depends on the wired vendor channel that macOS may or may not expose.
+- **Super Nova:** configure over the 2.4 GHz dongle or Bluetooth Android mode (`GameSir-Nova Pro`, hold Home + A, connect via **Pair over Bluetooth** — don't pair it in System Settings first). DS4/Switch modes are input-only for settings; **Test** reads them (and Android mode) through the browser Gamepad API. USB-C configuration depends on the wired vendor channel that macOS may or may not expose.
 - If a USB-connected controller still doesn't appear, run `gamesir-mac --debug` and share the log file.
 
 ### Everything else
@@ -73,7 +73,7 @@ Use the **Pairing guides** list in the sidebar for per-model button combinations
 ## Using the app
 
 - **Settings** — changes stay local in the editor until you press **Apply to controller**. Every write is read back and verified; on a mismatch or failure the original value is restored and nothing is saved (Super Nova blocks are only committed with GameSir's `save_config_page` after all writes verify).
-- **Test controller** — real-time stick/button/trigger check for configurable controllers and for input-only Bluetooth DualShock 4 mode (reads standard DS4 HID reports on macOS). One-click **Send test pulse** previews vibration.
+- **Test controller** — real-time stick/button/trigger check for configurable controllers and Bluetooth gamepads, including Android mode. Uses the browser Gamepad API as a fallback when the built-in HID monitor can't open the input collection. One-click **Send test pulse** previews vibration.
 - **Connect & modes** — step-by-step instructions for every connection type, tailored to your model, with a shortcut to macOS Bluetooth settings.
 - **Profiles & backup** — download/copy a full controller backup, restore from a file with rollback, restore factory defaults (Nova 2 Lite), save unlimited named local profiles, load them into the editor, apply with one click, export/import JSON.
 - **Hot-plug friendly** — the sidebar polls USB every few seconds and connects automatically when a supported controller appears. Bluetooth-connected DualShock/Switch/Xbox gamepads also appear in the sidebar, marked **Connected · Input only**, with model-specific guidance. Launching the app while it is already running just re-opens the existing panel.
@@ -158,7 +158,7 @@ docs/SOURCES.md            prior art and attribution
 - Configuration is implemented for **Super Nova** and **Nova 2 Lite**. Other families are recognized for connection guidance only.
 - No firmware updates (intentional).
 - Super Nova live input isn't exposed on the dongle's config channel; the Live tab explains this. Nova 2 Lite live input works over USB/dongle, not over the BLE config channel.
-- Super Nova lighting colour writes follow the captured block layout (read-modify-write, verified, rollback) but were not individually hardware-tested in this build; back up first. Vibration/remap/dead zone writes use the verified layouts.
+- Super Nova Bluetooth lighting uses the single centre strip colour (the firmware ignores left/right colours and cycles colours itself in Flow/Rainbow effects, so the colour picker is hidden for those). Vibration/remap/dead zone writes use the verified layouts.
 - macOS Bluetooth permissions are granted per host app (Terminal, iTerm, the .app launcher). If scanning fails, check **System Settings → Privacy & Security → Bluetooth**.
 - `hidapi` opens a HID collection exclusively on macOS. Close GameSir Connect (in a VM) or other tools while using the app.
 

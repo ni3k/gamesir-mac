@@ -108,6 +108,7 @@ class GameSirHidMonitor:
         self._latest: dict[str, Any] | None = None
         self._last_try = 0.0
         self._raw_logs = 0
+        self._logged_error: str | None = None
         self.error: str | None = None
 
     def _close_locked(self) -> None:
@@ -137,13 +138,45 @@ class GameSirHidMonitor:
             self.error = "GameSir Android-mode HID input collection not found"
             return
         entries.sort(key=lambda d: (d.get("path_str", "")))
+        log.debug(
+            "GameSir HID candidates: %s",
+            [
+                (e.get("path_str"), e.get("usage_page"), e.get("usage"))
+                for e in entries
+            ],
+        )
         errors = []
         for entry in entries:
             dev = None
             try:
-                dev = hid_usb._hid().device()
+                hid = hid_usb._hid()
+                dev = hid.device()
                 raw_path = entry.get("path")
-                dev.open_path(raw_path if isinstance(raw_path, bytes) else str(raw_path).encode())
+                path_bytes = raw_path if isinstance(raw_path, bytes) else str(raw_path).encode()
+                try:
+                    dev.open_path(path_bytes)
+                except Exception as first_exc:
+                    # A stale path can fail after the BLE link reconnects.  Try
+                    # opening by VID/PID as a fallback before giving up.
+                    log.debug(
+                        "GameSir HID open_path failed for %s: %s; trying VID/PID",
+                        entry.get("path_str"),
+                        first_exc,
+                    )
+                    try:
+                        dev.close()
+                    except Exception:
+                        pass
+                    dev = hid.device()
+                    try:
+                        dev.open(0x3537, 0x100F)
+                    except Exception:
+                        if dev is not None:
+                            try:
+                                dev.close()
+                            except Exception:
+                                pass
+                        raise first_exc
                 try:
                     desc = bytes(dev.get_report_descriptor())
                     log.debug("GameSir HID descriptor (%s): %s", entry.get("path_str"), debuglog.frame_hex(desc, limit=256))
@@ -159,17 +192,22 @@ class GameSirHidMonitor:
                     x for x in (entry.get("manufacturer_string"), entry.get("product_string")) if x
                 ) or "GameSir Android-mode controller"
                 self.error = None
+                self._logged_error = None
                 self._raw_logs = 0
                 log.info("GameSir HID input opened: %s (%s)", self.name, self._path)
                 return
             except Exception as exc:
-                errors.append(str(exc))
+                errors.append(f"{entry.get('path_str')}: {exc}")
+                log.debug("GameSir HID open failed for %s: %s", entry.get("path_str"), exc)
                 if dev is not None:
                     try:
                         dev.close()
                     except Exception:
                         pass
         self.error = "Could not open GameSir HID input: " + "; ".join(errors[:2])
+        if self.error != self._logged_error:
+            self._logged_error = self.error
+            log.warning("GameSir HID input unavailable: %s", self.error)
 
     def poll(self) -> dict[str, Any] | None:
         with self._lock:
@@ -203,3 +241,4 @@ class GameSirHidMonitor:
         with self._lock:
             self._close_locked()
             self._latest = None
+            self._logged_error = None

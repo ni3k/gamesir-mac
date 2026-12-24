@@ -20,6 +20,8 @@ const app = {
   guideOnly: null,
   liveData: null,
   liveTimer: null,
+  applying: false,
+  booted: false,
   fileMode: null,
   system: { warnings: [] },
 };
@@ -81,26 +83,88 @@ function setPath(obj, path, value) {
   cur[parts[parts.length - 1]] = value;
 }
 
+let apiPending = 0;
+const apiBusyLabels = [];
+
+function updateGlobalLoading() {
+  const bar = $('#globalProgress');
+  if (bar) bar.hidden = apiPending === 0;
+  const chip = $('#busyStatus');
+  const text = $('#busyStatusText');
+  if (chip && text) {
+    const label = apiBusyLabels[apiBusyLabels.length - 1] || '';
+    chip.hidden = !label;
+    if (label) text.textContent = label;
+  }
+}
+
+function showLoadingOverlay(title, detail) {
+  const overlay = $('#loadingOverlay');
+  if (!overlay) return;
+  $('#loadingTitle').textContent = title || 'Working…';
+  const d = $('#loadingDetail');
+  if (d) d.textContent = detail || '';
+  overlay.hidden = false;
+}
+
+function hideLoadingOverlay() {
+  const overlay = $('#loadingOverlay');
+  if (overlay) overlay.hidden = true;
+}
+
+function setButtonBusy(btn, busy, text) {
+  if (!btn) return;
+  if (busy) {
+    if (btn._idleHtml === undefined) btn._idleHtml = btn.innerHTML;
+    btn.classList.add('is-busy');
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    if (text) btn.innerHTML = `<span class="spinner"></span>${esc(text)}`;
+  } else {
+    btn.classList.remove('is-busy');
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    if (btn._idleHtml !== undefined) {
+      btn.innerHTML = btn._idleHtml;
+      delete btn._idleHtml;
+    }
+  }
+}
+
 async function api(path, opts = {}) {
-  const headers = { Accept: 'application/json' };
-  if (token) headers['X-GameSir-Token'] = token;
-  const init = { method: opts.method || 'GET', headers };
-  if (opts.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(opts.body);
-  }
-  let res;
+  const quiet = !!opts.quiet;
+  const busyLabel = opts.busyText || '';
+  if (!quiet) apiPending++;
+  if (busyLabel) apiBusyLabels.push(busyLabel);
+  updateGlobalLoading();
   try {
-    res = await fetch(path, init);
-  } catch (e) {
-    throw new Error('The GameSir Mac server is not reachable.');
+    const headers = { Accept: 'application/json' };
+    if (token) headers['X-GameSir-Token'] = token;
+    const init = { method: opts.method || 'GET', headers };
+    if (opts.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(opts.body);
+    }
+    let res;
+    try {
+      res = await fetch(path, init);
+    } catch (e) {
+      throw new Error('The GameSir Mac server is not reachable.');
+    }
+    let data = null;
+    try { data = await res.json(); } catch (_) { /* ignore */ }
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || `Request failed (${res.status})`);
+    }
+    return data;
+  } finally {
+    if (!quiet) apiPending = Math.max(0, apiPending - 1);
+    if (busyLabel) {
+      const i = apiBusyLabels.lastIndexOf(busyLabel);
+      if (i >= 0) apiBusyLabels.splice(i, 1);
+    }
+    updateGlobalLoading();
   }
-  let data = null;
-  try { data = await res.json(); } catch (_) { /* ignore */ }
-  if (!res.ok || !data || data.ok === false) {
-    throw new Error((data && data.error) || `Request failed (${res.status})`);
-  }
-  return data;
 }
 
 function toast(message, kind = 'info', ms = 3800) {
@@ -184,6 +248,11 @@ function applyServerFlags() {
 function renderDeviceList() {
   const root = $('#deviceList');
   root.innerHTML = '';
+  if (!app.booted) {
+    $('#deviceCount').textContent = '';
+    root.append(el('div', { class: 'loading-row' }, el('span', { class: 'spinner' }), el('span', { text: 'Scanning controllers…' })));
+    return;
+  }
   const real = app.devices.filter((d) => !d.guide_only);
   $('#deviceCount').textContent = String(real.length);
   for (const d of app.devices) {
@@ -263,15 +332,15 @@ function renderWarnings() {
 /* ---------- loading ---------- */
 async function refreshSystem() {
   try {
-    const data = await api('/api/system');
+    const data = await api('/api/system', { quiet: true });
     app.system = data;
     renderWarnings();
   } catch (_) { /* non-fatal */ }
 }
 
-async function loadDevices(force = false) {
+async function loadDevices(force = false, quiet = false) {
   try {
-    const data = await api('/api/devices' + (force ? '?force=1' : ''));
+    const data = await api('/api/devices' + (force ? '?force=1' : ''), { quiet });
     app.devices = data.devices || [];
     app.demo = !!data.demo;
     applyServerFlags();
@@ -279,14 +348,14 @@ async function loadDevices(force = false) {
     const active = app.devices.find((d) => !d.guide_only && d.active);
     if (active) {
       if (app.activeSessionId !== active.session_id || !app.state) {
-        if (!app.guideOnly) await loadState(active.session_id);
+        if (!app.guideOnly) await loadState(active.session_id, quiet);
       }
     } else if (!app.guideOnly) {
       if (app.state) {
         app.state = null; app.draft = null; app.dirty = false; app.activeSessionId = null;
       }
       $('#deviceView').hidden = true;
-      $('#emptyState').hidden = false;
+      $('#emptyState').hidden = !app.booted;
       renderApplyBar();
       stopLive();
     }
@@ -295,6 +364,19 @@ async function loadDevices(force = false) {
     }
   } catch (e) {
     renderWarnings();
+  } finally {
+    if (!app.booted) {
+      app.booted = true;
+      const boot = $('#bootLoading');
+      if (boot) boot.hidden = true;
+      renderDeviceList();
+      if (!app.guideOnly && !app.state) {
+        $('#emptyState').hidden = false;
+        $('#deviceView').hidden = true;
+      } else if (app.state || app.guideOnly) {
+        $('#emptyState').hidden = true;
+      }
+    }
   }
 }
 
@@ -308,11 +390,11 @@ function applyStateResponse(res) {
   renderAll();
 }
 
-async function loadState(sid) {
+async function loadState(sid, quiet = false) {
   try {
-    const data = await api('/api/state' + (sid ? `?sid=${encodeURIComponent(sid)}` : ''));
+    const data = await api('/api/state' + (sid ? `?sid=${encodeURIComponent(sid)}` : ''), { quiet });
     applyStateResponse(data);
-    await loadDevices(false).catch(() => {});
+    await loadDevices(false, true).catch(() => {});
   } catch (e) {
     toast(e.message, 'error');
     app.state = null; app.draft = null; app.dirty = false;
@@ -328,13 +410,16 @@ async function selectDevice(device) {
     await showGuideOnly(device);
     return;
   }
+  showLoadingOverlay('Opening controller…', 'Reading settings from the controller.');
   try {
     const data = await api('/api/select', { method: 'POST', body: { id: device.session_id } });
     app.devices = data.devices || app.devices;
     renderDeviceList();
-    await loadState(device.session_id);
+    await loadState(device.session_id, true);
   } catch (e) {
     toast(e.message, 'error');
+  } finally {
+    hideLoadingOverlay();
   }
 }
 
@@ -426,6 +511,24 @@ function setTab(tab) {
 }
 
 /* ---------- settings rendering ---------- */
+function setSettingsBusy(busy) {
+  app.applying = !!busy;
+  const root = $('#settingsRoot');
+  const bar = $('#applyBar');
+  const overlay = $('#settingsBusy');
+  if (root) {
+    root.classList.toggle('is-applying', !!busy);
+    if ('inert' in root) root.inert = !!busy;
+    root.setAttribute('aria-busy', busy ? 'true' : 'false');
+  }
+  if (bar) {
+    bar.classList.toggle('is-applying', !!busy);
+    if ('inert' in bar) bar.inert = !!busy;
+    bar.querySelectorAll('button').forEach((b) => { b.disabled = !!busy; });
+  }
+  if (overlay) overlay.hidden = !busy;
+}
+
 function markDirty() {
   app.dirty = !deepEqual(app.draft, app.state.settings);
   renderApplyBar();
@@ -559,7 +662,7 @@ function renderFieldsGroup(group, cardExtra) {
 }
 
 function renderVibrationGroup(group) {
-  const testBtn = el('button', { class: 'btn btn-small', text: 'Send test pulse', onclick: testVibration });
+  const testBtn = el('button', { class: 'btn btn-small', text: 'Send test pulse', onclick: (ev) => testVibration(ev.currentTarget) });
   const actions = el('div', { class: 'vibration-actions' }, testBtn, el('span', { class: 'hint', text: 'Uses the left/right values above.' }));
   return renderFieldsGroup(group, actions);
 }
@@ -695,7 +798,7 @@ function renderProfileGroup(group) {
       text: String(i),
       disabled: app.dirty || null,
       title: app.dirty ? 'Apply or discard edits first' : `Switch to profile ${i}`,
-      onclick: () => switchProfile(i),
+      onclick: (ev) => switchProfile(i, ev.currentTarget),
     }));
   }
   card.append(row);
@@ -706,12 +809,13 @@ const LIGHTING_PRESETS = [
   { name: 'Solid red', color: { h: 0, s: 100, v: 100 }, effect: 1, speed: 50 },
   { name: 'Ice', color: { h: 145, s: 75, v: 100 }, effect: 1, speed: 50 },
   { name: 'Sunset', color: { h: 18, s: 95, v: 100 }, effect: 2, speed: 45 },
-  { name: 'Forest', color: { h: 75, s: 90, v: 85 }, effect: 3, speed: 55 },
-  { name: 'Violet', color: { h: 190, s: 85, v: 100 }, effect: 2, speed: 40 },
+  { name: 'Forest', color: { h: 75, s: 90, v: 85 }, effect: 2, speed: 50 },
+  { name: 'Flow', color: { h: 145, s: 75, v: 100 }, effect: 3, speed: 50 },
   { name: 'Rainbow', color: { h: 0, s: 100, v: 100 }, effect: 4, speed: 60 },
   { name: 'Off', color: { h: 0, s: 0, v: 0 }, effect: 255, speed: 50 },
 ];
 const LIGHTING_EFFECT_CLASS = { 2: 'breathe', 3: 'flow', 4: 'rainbow', 255: 'off' };
+const LIGHTING_COLORLESS = new Set([3, 4, 255]);
 
 function renderLightingGroup(group) {
   const light = app.draft.light || {};
@@ -720,7 +824,9 @@ function renderLightingGroup(group) {
   const speed = Number(light.speed ?? 50);
   const rgb = hsvToRgb(color.h, color.s, color.v);
   const hex = rgbToHex(rgb);
-  const effectName = ((group.fields || []).find((f) => f.path === 'light.effect')?.choices || []).find((c) => Number(c.id) === effect)?.label || String(effect);
+  const effectChoices = (group.fields || []).find((f) => f.path === 'light.effect')?.choices || [];
+  const effectName = effectChoices.find((c) => Number(c.id) === effect)?.label || String(effect);
+  const colorless = LIGHTING_COLORLESS.has(effect);
 
   const card = el('div', { class: 'card settings-group lighting-card' });
   card.append(el('div', { class: 'card-head' }, el('div', {}, el('h3', { text: group.title || 'Lighting' }))));
@@ -737,9 +843,12 @@ function renderLightingGroup(group) {
   const presetRow = el('div', { class: 'preset-row' });
   for (const p of LIGHTING_PRESETS) {
     const phex = rgbToHex(hsvToRgb(p.color.h, p.color.s, p.color.v));
-    const sw = el('span', { class: 'swatch' });
-    if (p.effect !== 255) sw.style.background = phex;
-    const btn = el('button', { class: `preset ${p.effect === 255 ? 'off' : ''}`, type: 'button' }, sw, el('span', { text: p.name }));
+    const sw = el('span', { class: `swatch ${p.effect === 3 ? 'flow' : p.effect === 4 ? 'rainbow' : ''}` });
+    if (p.effect !== 255 && p.effect !== 3 && p.effect !== 4) sw.style.background = phex;
+    const active = effect === p.effect && (p.effect === 3 || p.effect === 4 || p.effect === 255 || (
+      color.h === p.color.h && color.s === p.color.s && color.v === p.color.v
+    ));
+    const btn = el('button', { class: `preset ${p.effect === 255 ? 'off' : ''} ${active ? 'active' : ''}`, type: 'button' }, sw, el('span', { text: p.name }));
     btn.addEventListener('click', () => {
       app.draft.light = { color: { ...p.color }, effect: p.effect, speed: p.speed };
       markDirty();
@@ -751,51 +860,60 @@ function renderLightingGroup(group) {
 
   const controls = el('div', { class: 'lighting-controls' });
 
-  // Colour picker
-  const colorSub = el('div', { class: 'lighting-sub' });
-  colorSub.append(el('div', { class: 'sub-title' }, el('span', { text: 'Colour' }), el('span', { class: 'field-value', text: hex })));
-  const picker = el('input', { type: 'color', value: hex, 'aria-label': 'Light colour' });
-  const colorRow = el('div', { class: 'color-row' }, picker);
-  colorSub.append(colorRow);
-  const updatePreview = () => {
-    const c = app.draft.light.color;
-    const h = rgbToHex(hsvToRgb(c.h, c.s, c.v));
-    preview.style.setProperty('--light-color', h);
-    colorSub.querySelector('.field-value').textContent = h;
-    picker.value = h;
-  };
-  picker.addEventListener('input', () => {
-    const c = rgbToHsv(...hexToRgb(picker.value));
-    app.draft.light.color = c;
-    markDirty();
-    updatePreview();
-    syncSliders();
-  });
-  // Saturation / value sliders
-  const satLabel = el('b', { text: `${color.s}%` });
-  const sat = el('input', { type: 'range', min: 0, max: 100, step: 1, value: color.s });
-  const valLabel = el('b', { text: `${color.v}%` });
-  const val = el('input', { type: 'range', min: 0, max: 100, step: 1, value: color.v });
-  function syncSliders() {
-    const c = app.draft.light.color;
-    sat.value = c.s; val.value = c.v; satLabel.textContent = `${c.s}%`; valLabel.textContent = `${c.v}%`;
-    const h2 = rgbToHex(hsvToRgb(c.h, c.s, c.v));
-    colorSub.querySelector('.field-value').textContent = h2;
-    picker.value = h2; preview.style.setProperty('--light-color', h2);
+  // Colour controls (not shown for effects that cycle colours themselves)
+  if (colorless) {
+    const note = effect === 255
+      ? 'Lights are turned off.'
+      : `${effectName} cycles colours automatically, so a custom colour is not used.`;
+    controls.append(el('div', { class: 'lighting-sub lighting-note' },
+      el('div', { class: 'sub-title' }, el('span', { text: 'Colour' })),
+      el('p', { text: note }),
+    ));
+  } else {
+    const colorSub = el('div', { class: 'lighting-sub' });
+    colorSub.append(el('div', { class: 'sub-title' }, el('span', { text: 'Colour' }), el('span', { class: 'field-value', text: hex })));
+    const picker = el('input', { type: 'color', value: hex, 'aria-label': 'Light colour' });
+    const colorRow = el('div', { class: 'color-row' }, picker);
+    colorSub.append(colorRow);
+    const updatePreview = () => {
+      const c = app.draft.light.color;
+      const h = rgbToHex(hsvToRgb(c.h, c.s, c.v));
+      preview.style.setProperty('--light-color', h);
+      colorSub.querySelector('.field-value').textContent = h;
+      picker.value = h;
+    };
+    picker.addEventListener('input', () => {
+      const c = rgbToHsv(...hexToRgb(picker.value));
+      app.draft.light.color = c;
+      markDirty();
+      updatePreview();
+      syncSliders();
+    });
+    const satLabel = el('b', { text: `${color.s}%` });
+    const sat = el('input', { type: 'range', min: 0, max: 100, step: 1, value: color.s });
+    const valLabel = el('b', { text: `${color.v}%` });
+    const val = el('input', { type: 'range', min: 0, max: 100, step: 1, value: color.v });
+    function syncSliders() {
+      const c = app.draft.light.color;
+      sat.value = c.s; val.value = c.v; satLabel.textContent = `${c.s}%`; valLabel.textContent = `${c.v}%`;
+      const h2 = rgbToHex(hsvToRgb(c.h, c.s, c.v));
+      colorSub.querySelector('.field-value').textContent = h2;
+      picker.value = h2; preview.style.setProperty('--light-color', h2);
+    }
+    sat.addEventListener('input', () => { app.draft.light.color.s = Number(sat.value); satLabel.textContent = `${sat.value}%`; markDirty(); syncSliders(); });
+    val.addEventListener('input', () => { app.draft.light.color.v = Number(val.value); valLabel.textContent = `${val.value}%`; markDirty(); syncSliders(); });
+    colorSub.append(
+      el('div', { class: 'lighting-slider-row' }, el('span', { text: 'Saturation' }), sat, satLabel),
+      el('div', { class: 'lighting-slider-row' }, el('span', { text: 'Brightness' }), val, valLabel),
+    );
+    controls.append(colorSub);
   }
-  sat.addEventListener('input', () => { app.draft.light.color.s = Number(sat.value); satLabel.textContent = `${sat.value}%`; markDirty(); syncSliders(); });
-  val.addEventListener('input', () => { app.draft.light.color.v = Number(val.value); valLabel.textContent = `${val.value}%`; markDirty(); syncSliders(); });
-  colorSub.append(
-    el('div', { class: 'lighting-slider-row' }, el('span', { text: 'Saturation' }), sat, satLabel),
-    el('div', { class: 'lighting-slider-row' }, el('span', { text: 'Brightness' }), val, valLabel),
-  );
-  controls.append(colorSub);
 
   // Effect chips
   const effectSub = el('div', { class: 'lighting-sub' });
   effectSub.append(el('div', { class: 'sub-title' }, el('span', { text: 'Effect' })));
   const chips = el('div', { class: 'effect-chips' });
-  for (const ch of (group.fields || []).find((f) => f.path === 'light.effect')?.choices || []) {
+  for (const ch of effectChoices) {
     const b = el('button', { class: `effect-chip ${Number(ch.id) === effect ? 'active' : ''}`, type: 'button', text: ch.label });
     b.addEventListener('click', () => {
       app.draft.light.effect = Number(ch.id);
@@ -839,40 +957,53 @@ function renderSettings() {
     if (node) root.append(node);
   }
   renderApplyBar();
+  if (app.applying) setSettingsBusy(true);
 }
 
-async function testVibration() {
+async function testVibration(btn) {
   const v = (app.draft && app.draft.vibration) || {};
   const left = v.left_grip ?? v.left ?? 50;
   const right = v.right_grip ?? v.right ?? left;
+  setButtonBusy(btn, true, 'Sending…');
   try {
-    await api('/api/test-vibration', { method: 'POST', body: { left, right } });
+    await api('/api/test-vibration', { method: 'POST', body: { left, right }, busyText: 'Sending vibration test…' });
     toast('Test pulse sent to the controller.', 'ok', 2200);
   } catch (e) { toast(e.message, 'error'); }
+  finally { setButtonBusy(btn, false); }
 }
 
-async function switchProfile(slot) {
+async function switchProfile(slot, btn) {
+  setButtonBusy(btn, true, 'Switching…');
+  showLoadingOverlay(`Switching to profile ${slot}…`, 'Reading settings back from the controller.');
   try {
-    const res = await api('/api/profile', { method: 'POST', body: { slot } });
+    const res = await api('/api/profile', { method: 'POST', body: { slot }, quiet: true });
     applyStateResponse(res);
+    hideLoadingOverlay();
     toast(`Switched to profile ${slot}.`, 'ok', 2200);
-  } catch (e) { toast(e.message, 'error'); }
+  } catch (e) {
+    hideLoadingOverlay();
+    toast(e.message, 'error');
+  } finally { setButtonBusy(btn, false); }
 }
 
 async function applyChanges() {
-  if (!app.state || !app.dirty) return;
+  if (!app.state || !app.dirty || app.applying) return;
   const btn = $('#applyBtn');
-  const old = btn.textContent;
-  btn.disabled = true; btn.textContent = 'Applying…';
+  setSettingsBusy(true);
+  setButtonBusy(btn, true, 'Applying…');
+  showLoadingOverlay('Applying settings…', 'Writing changes to the controller and verifying them.');
   try {
-    const res = await api('/api/apply', { method: 'POST', body: { patch: app.draft } });
+    const res = await api('/api/apply', { method: 'POST', body: { patch: clone(app.draft) }, quiet: true });
     applyStateResponse(res);
+    hideLoadingOverlay();
     toast('Applied and verified by reading back from the controller.', 'ok');
-    await loadDevices(false).catch(() => {});
+    await loadDevices(false, true).catch(() => {});
   } catch (e) {
+    hideLoadingOverlay();
     toast(e.message, 'error', 6000);
   } finally {
-    btn.disabled = false; btn.textContent = old;
+    setSettingsBusy(false);
+    setButtonBusy(btn, false);
   }
 }
 
@@ -885,7 +1016,7 @@ function discardChanges() {
 }
 
 /* ---------- test controller (live input) ---------- */
-const LIVE_BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'View', 'Menu', 'Home', 'L3', 'R3', 'Capture', 'Touchpad', 'M'];
+const LIVE_BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'L4', 'R4', 'View', 'Menu', 'Home', 'L3', 'R3', 'Capture', 'Touchpad', 'M'];
 const LIVE_DPAD = [['up', 'D↑'], ['down', 'D↓'], ['left', 'D←'], ['right', 'D→']];
 
 function buildTester(root) {
@@ -964,49 +1095,101 @@ function updateTester(root, st, res) {
   }
 }
 
-function unavailableHint() {
-  const model = app.state ? app.state.info.model_id : (app.guideOnly ? app.guideOnly.device.model_id : '');
-  const conn = app.state ? String(app.state.info.connection || '') : '';
-  if (app.guideOnly && app.guideOnly.device.settings_channel) {
-    return 'Live test works in DualShock 4 mode. Android mode is for settings.';
+function unavailableHint(error) {
+  const msg = String(error || '');
+  if (/Could not open GameSir HID|HID input disconnected/i.test(msg)) {
+    return 'No controller input detected. Wake the controller, reconnect it, or try again in a moment.';
   }
-  if (model === 'supernova') return 'No live input on this connection. Connect in Bluetooth DualShock 4 mode to test.';
-  if (model === 'nova2lite' && conn.includes('bluetooth')) return 'No live input received. Try moving a stick, or use DualShock 4 mode.';
-  if (app.guideOnly) return 'No live input found. Pair the controller and try again.';
-  return 'No live input on this connection.';
+  if (/not found/i.test(msg)) {
+    return 'No controller input detected. Wake the controller and press a button.';
+  }
+  return 'No input detected yet. Press a button or move a stick.';
 }
 
 async function connectSettingsForDevice(device) {
+  showLoadingOverlay('Connecting over Bluetooth…', 'Keep the controller awake. This can take up to 10 seconds.');
   try {
-    toast('Connecting to Bluetooth settings…', 'info', 2200);
     const res = await api('/api/bluetooth/connect', {
       method: 'POST',
       body: { name: device.bluetooth_name || '' },
+      quiet: true,
     });
     applyStateResponse(res);
-    await loadDevices(true).catch(() => {});
+    await loadDevices(true, true).catch(() => {});
+    hideLoadingOverlay();
     toast('Connected over Bluetooth.', 'ok');
   } catch (e) {
+    hideLoadingOverlay();
     toast(e.message, 'error', 7000);
     openBluetoothModal();
   }
 }
 
+function readBrowserGamepadState() {
+  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return null;
+  let pads = [];
+  try { pads = Array.from(navigator.getGamepads() || []).filter(Boolean); } catch (_) { return null; }
+  if (!pads.length) return null;
+  const score = (g) => /gamesir|nova|dualshock|dualsense|wireless controller|xbox|8bitdo/i.test(String(g.id || '')) ? 0 : 1;
+  pads.sort((a, b) => score(a) - score(b));
+  const gp = pads[0];
+  if (!gp || gp.connected === false) return null;
+  const btn = (i) => (gp.buttons && gp.buttons[i]) || null;
+  const pressed = (i) => { const b = btn(i); return !!(b && (b.pressed || Number(b.value || 0) > 0.5)); };
+  const value = (i) => {
+    const b = btn(i);
+    if (!b) return 0;
+    const raw = b.value ?? (b.pressed ? 1 : 0);
+    return Math.max(0, Math.min(1, Number(raw) || 0));
+  };
+  const axis = (i) => {
+    const n = Number(gp.axes ? gp.axes[i] : 0);
+    return Number.isFinite(n) ? Math.round(Math.max(-1, Math.min(1, n)) * 32767) : 0;
+  };
+  const triggers = { LT: Math.round(value(6) * 255), RT: Math.round(value(7) * 255) };
+  const state = {
+    buttons: {
+      A: pressed(0), B: pressed(1), X: pressed(2), Y: pressed(3),
+      LB: pressed(4), RB: pressed(5),
+      LT: pressed(6) || triggers.LT > 128,
+      RT: pressed(7) || triggers.RT > 128,
+      View: pressed(8), Menu: pressed(9), L3: pressed(10), R3: pressed(11),
+      Home: pressed(16), Capture: pressed(17) || pressed(18),
+      Touchpad: pressed(19), M: pressed(20), L4: pressed(21), R4: pressed(22),
+    },
+    dpad: { up: pressed(12), down: pressed(13), left: pressed(14), right: pressed(15) },
+    sticks: {
+      left: { x: axis(0), y: -axis(1) },
+      right: { x: axis(2), y: -axis(3) },
+    },
+    triggers,
+    firmware: null,
+    valid_checksum: true,
+    source: 'browser-gamepad',
+  };
+  const name = String(gp.id || 'Browser gamepad').replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim() || 'Browser gamepad';
+  return { name, state };
+}
+
 async function pollTest() {
   const root = app.liveRoot;
   if (!root || !root.isConnected) return;
+  const browser = readBrowserGamepadState();
   try {
-    const res = await api('/api/test-live' + (app.guideOnly ? '?prefer=ds4' : ''));
+    const res = await api('/api/test-live' + (app.guideOnly ? '?prefer=ds4' : ''), { quiet: true });
     if (root !== app.liveRoot) return;
     if (res.available) updateTester(root, res.state, res);
+    else if (browser) updateTester(root, browser.state, { name: browser.name });
     else {
       if (root.dataset.built !== '1') buildTester(root);
-      setTesterMessage(root, unavailableHint());
+      setTesterMessage(root, unavailableHint(res.error));
     }
   } catch (e) {
-    if (root === app.liveRoot) {
+    if (root !== app.liveRoot) return;
+    if (browser) updateTester(root, browser.state, { name: browser.name });
+    else {
       if (root.dataset.built !== '1') buildTester(root);
-      setTesterMessage(root, e.message);
+      setTesterMessage(root, unavailableHint(e.message));
     }
   }
 }
@@ -1181,15 +1364,16 @@ function downloadText(name, text) {
   downloadBlob(name, new Blob([text], { type: 'text/plain;charset=utf-8' }));
 }
 
-async function downloadDebugLog() {
+async function downloadDebugLog(btn) {
+  setButtonBusy(btn, true, 'Downloading…');
   try {
-    const res = await api('/api/debug-log');
+    const res = await api('/api/debug-log', { busyText: 'Preparing debug log…' });
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     downloadText(`gamesir-mac-debug-${stamp}.log`, res.content);
     toast(`Debug log downloaded from ${res.path}`, 'ok', 4500);
   } catch (e) {
     toast(e.message, 'error', 6000);
-  }
+  } finally { setButtonBusy(btn, false); }
 }
 
 function renderBackup() {
@@ -1206,12 +1390,12 @@ function renderBackup() {
     el('p', { class: 'muted', text: 'Save or restore controller settings.' }),
   )));
   const actions = el('div', { class: 'profile-actions' },
-    el('button', { class: 'btn', text: 'Download backup', onclick: downloadBackup }),
+    el('button', { class: 'btn', text: 'Download backup', onclick: (ev) => downloadBackup(ev.currentTarget) }),
     el('button', { class: 'btn', text: 'Restore from file…', onclick: () => pickFile('restore') }),
-    el('button', { class: 'btn btn-ghost', text: 'Copy backup as JSON', onclick: copyBackup }),
+    el('button', { class: 'btn btn-ghost', text: 'Copy backup as JSON', onclick: (ev) => copyBackup(ev.currentTarget) }),
   );
   if (caps.includes('factory_reset')) {
-    actions.append(el('button', { class: 'btn btn-danger', text: 'Restore factory defaults…', onclick: factoryReset }));
+    actions.append(el('button', { class: 'btn btn-danger', text: 'Restore factory defaults…', onclick: (ev) => factoryReset(ev.currentTarget) }));
   }
   backupCard.append(actions);
   backupCard.append(el('p', { class: 'hint', style: 'margin-top:10px', text: 'Keep backups private.' }));
@@ -1227,7 +1411,7 @@ function renderBackup() {
     const pathEl = el('p', { class: 'hint', style: 'margin-bottom:10px;overflow-wrap:anywhere', text: `File: ${app.debugLogPath || '(unknown path)'}` });
     debugCard.append(pathEl);
     const debugActions = el('div', { class: 'profile-actions' },
-      el('button', { class: 'btn', text: 'Download debug log', onclick: downloadDebugLog }),
+      el('button', { class: 'btn', text: 'Download debug log', onclick: (ev) => downloadDebugLog(ev.currentTarget) }),
     );
     debugCard.append(debugActions);
     root.append(debugCard);
@@ -1255,7 +1439,7 @@ function renderBackup() {
         el('div', {}, el('span', { class: 'pname', text: p.name }), el('span', { class: 'pdate', text: (p.created || '').replace('T', ' ') })),
         el('div', { class: 'profile-actions' },
           el('button', { class: 'btn btn-small', text: 'Load', onclick: () => loadProfile(p) }),
-          el('button', { class: 'btn btn-small btn-primary', text: 'Apply now', onclick: () => applyProfileNow(p) }),
+          el('button', { class: 'btn btn-small btn-primary', text: 'Apply now', onclick: (ev) => applyProfileNow(p, ev.currentTarget) }),
           el('button', { class: 'btn btn-small btn-danger', text: 'Delete', onclick: () => deleteProfile(p.id) }),
         ),
       ));
@@ -1285,20 +1469,25 @@ function renderBackup() {
   root.append(detail);
 }
 
-async function downloadBackup() {
+async function downloadBackup(btn) {
+  if (!app.state) return;
+  setButtonBusy(btn, true, 'Preparing…');
   try {
-    const res = await api('/api/backup');
+    const res = await api('/api/backup', { busyText: 'Preparing backup…' });
     const name = `gamesir-${app.state.info.model_id}-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
     downloadJson(name, res.backup);
     toast('Backup downloaded.', 'ok');
   } catch (e) { toast(e.message, 'error'); }
+  finally { setButtonBusy(btn, false); }
 }
-async function copyBackup() {
+async function copyBackup(btn) {
+  setButtonBusy(btn, true, 'Copying…');
   try {
-    const res = await api('/api/backup');
+    const res = await api('/api/backup', { busyText: 'Preparing backup…' });
     await navigator.clipboard.writeText(JSON.stringify(res.backup, null, 2));
     toast('Backup copied to clipboard.', 'ok');
   } catch (e) { toast('Could not copy backup: ' + e.message, 'error'); }
+  finally { setButtonBusy(btn, false); }
 }
 function pickFile(mode) {
   app.fileMode = mode;
@@ -1314,14 +1503,18 @@ async function handleFilePicked(ev) {
   let data;
   try { data = JSON.parse(text); } catch (e) { toast('That file is not valid JSON.', 'error'); return; }
   if (app.fileMode === 'restore') {
+    showLoadingOverlay('Restoring backup…', 'Writing settings to the controller and reading them back.');
     try {
-      toast('Restoring backup…', 'info', 1800);
-      const res = await api('/api/restore', { method: 'POST', body: { backup: data } });
+      const res = await api('/api/restore', { method: 'POST', body: { backup: data }, quiet: true });
       const st = res.state || res;
       applyStateResponse({ ...st, session_id: res.session_id || st.session_id, demo: res.demo !== undefined ? res.demo : st.demo });
+      hideLoadingOverlay();
       const summary = `Restored. Written: ${(res.written || []).length}, skipped: ${(res.skipped || []).length}, remaining diff: ${Object.keys(res.remaining_diff || {}).length}`;
       toast(summary, 'ok', 6000);
-    } catch (e) { toast(e.message, 'error', 6000); }
+    } catch (e) {
+      hideLoadingOverlay();
+      toast(e.message, 'error', 6000);
+    }
   } else if (app.fileMode === 'profiles') {
     const incoming = Array.isArray(data) ? data : (Array.isArray(data.profiles) ? data.profiles : null);
     if (!incoming) { toast('No profiles found in that file.', 'error'); return; }
@@ -1364,13 +1557,19 @@ function loadProfile(p) {
   renderSettings();
   toast(`Loaded “${p.name}” into the editor. Apply to write it to the controller.`, 'info');
 }
-async function applyProfileNow(p) {
+async function applyProfileNow(p, btn) {
   if (!app.state) return;
+  setButtonBusy(btn, true, 'Applying…');
+  showLoadingOverlay(`Applying “${p.name}”…`, 'Writing settings to the controller and reading them back.');
   try {
-    const res = await api('/api/apply', { method: 'POST', body: { patch: p.settings } });
+    const res = await api('/api/apply', { method: 'POST', body: { patch: p.settings }, quiet: true });
     applyStateResponse(res);
+    hideLoadingOverlay();
     toast(`Applied profile “${p.name}” and verified.`, 'ok');
-  } catch (e) { toast(e.message, 'error', 6000); }
+  } catch (e) {
+    hideLoadingOverlay();
+    toast(e.message, 'error', 6000);
+  } finally { setButtonBusy(btn, false); }
 }
 function deleteProfile(id) {
   const profiles = loadProfiles().filter((p) => p.id !== id);
@@ -1384,15 +1583,21 @@ function exportProfiles() {
   downloadJson(`gamesir-${app.state.info.model_id}-profiles.json`, { format: 'gamesir-mac-profiles/1', profiles: mine });
   toast('Profiles exported.', 'ok', 2000);
 }
-async function factoryReset() {
+async function factoryReset(btn) {
   if (!app.state) return;
   const ok = window.confirm('Restore the controller’s factory defaults? This overwrites all settings on the pad. Download a backup first if you might want them back.');
   if (!ok) return;
+  setButtonBusy(btn, true, 'Resetting…');
+  showLoadingOverlay('Restoring factory defaults…', 'This can take a few seconds. Keep the controller connected.');
   try {
-    const res = await api('/api/reset', { method: 'POST', body: { confirm: true } });
+    const res = await api('/api/reset', { method: 'POST', body: { confirm: true }, quiet: true });
     applyStateResponse(res);
+    hideLoadingOverlay();
     toast('Factory defaults restored.', 'ok');
-  } catch (e) { toast(e.message, 'error', 6000); }
+  } catch (e) {
+    hideLoadingOverlay();
+    toast(e.message, 'error', 6000);
+  } finally { setButtonBusy(btn, false); }
 }
 
 /* ---------- Bluetooth pairing modal ---------- */
@@ -1425,19 +1630,26 @@ async function openBluetoothModal() {
 }
 async function connectBluetooth(address) {
   closeModal();
-  toast('Connecting over Bluetooth LE…', 'info', 2000);
+  showLoadingOverlay('Connecting over Bluetooth…', 'Keep the controller awake. This can take up to 10 seconds.');
   try {
-    const res = await api('/api/bluetooth/connect', { method: 'POST', body: { address } });
+    const res = await api('/api/bluetooth/connect', { method: 'POST', body: { address }, quiet: true });
     applyStateResponse(res);
-    await loadDevices(true).catch(() => {});
+    await loadDevices(true, true).catch(() => {});
+    hideLoadingOverlay();
     toast('Connected over Bluetooth and read settings.', 'ok');
-  } catch (e) { toast(e.message, 'error', 6000); }
+  } catch (e) {
+    hideLoadingOverlay();
+    toast(e.message, 'error', 8000);
+  }
 }
 
 /* ---------- model guide modal ---------- */
 async function openModelGuide(modelId) {
+  showModal('Pairing guide', el('div', { class: 'loading-row', style: 'border:0;padding:18px 4px' },
+    el('span', { class: 'spinner' }), el('span', { text: 'Loading pairing guide…' }),
+  ));
   try {
-    const data = await api('/api/guide?model=' + encodeURIComponent(modelId));
+    const data = await api('/api/guide?model=' + encodeURIComponent(modelId), { quiet: true });
     const m = data.model;
     const body = el('div', {});
     if (m) {
@@ -1457,7 +1669,10 @@ async function openModelGuide(modelId) {
         el('button', { class: 'btn btn-small', text: 'Open macOS Bluetooth settings', onclick: () => { closeModal(); openBluetoothSettings(); } })));
     }
     showModal(m ? m.name + ' — pairing guide' : 'Pairing guide', body);
-  } catch (e) { toast(e.message, 'error'); }
+  } catch (e) {
+    showModal('Pairing guide', el('p', { class: 'banner banner-error', text: e.message }));
+    toast(e.message, 'error');
+  }
 }
 
 /* ---------- master render ---------- */
@@ -1465,7 +1680,7 @@ function renderAll() {
   if (app.guideOnly) { renderGuideOnly(); return; }
   if (!app.state) {
     $('#deviceView').hidden = true;
-    $('#emptyState').hidden = false;
+    $('#emptyState').hidden = !app.booted;
     renderApplyBar();
     return;
   }
@@ -1485,42 +1700,48 @@ function renderAll() {
 }
 
 /* ---------- events ---------- */
-async function toggleDemo() {
+async function toggleDemo(btn) {
   if (!app.demoAllowed) return;
+  setButtonBusy(btn, true, app.demo ? 'Leaving…' : 'Starting…');
   try {
-    const res = await api('/api/demo', { method: 'POST', body: { enabled: !app.demo } });
+    const res = await api('/api/demo', { method: 'POST', body: { enabled: !app.demo }, busyText: app.demo ? 'Leaving demo mode…' : 'Starting demo mode…' });
     app.devices = res.devices || [];
     app.demo = !!res.demo;
-    applyServerFlags();
     if (app.demo) {
       app.guideOnly = null;
       const active = app.devices.find((d) => d.active);
       if (active) {
-        await loadState(active.session_id);
+        await loadState(active.session_id, true);
       }
       toast('Demo mode: simulated Super Nova and Nova 2 Lite loaded.', 'info');
     } else {
       app.state = null; app.draft = null; app.dirty = false; app.activeSessionId = null; app.guideOnly = null;
       renderAll();
-      await loadDevices(true);
+      await loadDevices(true, true);
       toast('Demo mode off.', 'info', 1800);
     }
     renderDeviceList();
   } catch (e) { toast(e.message, 'error'); }
+  finally { setButtonBusy(btn, false); applyServerFlags(); }
 }
 
 function wireEvents() {
-  $('#refreshBtn').addEventListener('click', async () => {
-    await loadDevices(true);
-    if (app.state) await loadState(app.activeSessionId);
-    await refreshSystem();
-    toast('Rescanned USB controllers.', 'info', 1800);
+  $('#refreshBtn').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    setButtonBusy(btn, true, 'Rescanning…');
+    try {
+      await loadDevices(true);
+      if (app.state) await loadState(app.activeSessionId, true);
+      await refreshSystem();
+      toast('Rescanned controllers.', 'info', 1800);
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setButtonBusy(btn, false); }
   });
-  $('#demoBtn').addEventListener('click', toggleDemo);
-  $('#emptyDemoBtn').addEventListener('click', () => { if (!app.demo) toggleDemo(); });
+  $('#demoBtn').addEventListener('click', (ev) => toggleDemo(ev.currentTarget));
+  $('#emptyDemoBtn').addEventListener('click', (ev) => { if (!app.demo) toggleDemo(ev.currentTarget); });
   $('#emptyGuideBtn').addEventListener('click', () => openModelGuide('supernova'));
   $('#emptyPairBtn').addEventListener('click', openBluetoothModal);
-  $('#debugBtn').addEventListener('click', downloadDebugLog);
+  $('#debugBtn').addEventListener('click', (ev) => downloadDebugLog(ev.currentTarget));
   $('#scanBtBtn').addEventListener('click', openBluetoothModal);
   $('#applyBtn').addEventListener('click', applyChanges);
   $('#discardBtn').addEventListener('click', discardChanges);
@@ -1561,7 +1782,7 @@ async function boot() {
   // Poll for hot-plugged controllers so the app connects seamlessly.
   setInterval(() => {
     if (!document.hidden && !app.guideOnly) {
-      loadDevices(false).catch(() => {});
+      loadDevices(false, true).catch(() => {});
     }
   }, 2500);
 }

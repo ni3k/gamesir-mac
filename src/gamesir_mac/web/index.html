@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <div id="globalProgress" class="global-progress" hidden aria-hidden="true"><span></span></div>
   <div class="app">
     <header class="topbar">
       <div class="brand">
@@ -45,7 +46,9 @@
             <h2>Controllers</h2>
             <span id="deviceCount" class="count">0</span>
           </div>
-          <div id="deviceList" class="device-list"></div>
+          <div id="deviceList" class="device-list">
+            <div class="loading-row"><span class="spinner"></span><span>Scanning controllers…</span></div>
+          </div>
           <p id="emptyHint" class="hint">Plug in a receiver or cable, or pair over Bluetooth.</p>
         </section>
 
@@ -61,7 +64,13 @@
       </aside>
 
       <main class="main" id="main">
-        <div id="emptyState" class="empty card">
+        <div id="bootLoading" class="empty card boot-loading" role="status" aria-live="polite">
+          <span class="spinner spinner-lg"></span>
+          <h2>Looking for controllers…</h2>
+          <p class="muted">Checking USB, 2.4 GHz receivers and Bluetooth.</p>
+        </div>
+
+        <div id="emptyState" class="empty card" hidden>
           <div class="empty-art" aria-hidden="true">
             <svg viewBox="0 0 220 120" width="240" height="130" fill="none">
               <rect x="12" y="16" width="196" height="88" rx="22" fill="url(#g1)" opacity=".18"/>
@@ -146,6 +155,16 @@
       </main>
     </div>
 
+    <div id="busyStatus" class="busy-status" hidden role="status" aria-live="polite">
+      <span class="spinner"></span><span id="busyStatusText">Working…</span>
+    </div>
+    <div id="loadingOverlay" class="loading-overlay" hidden role="alertdialog" aria-modal="true" aria-live="assertive" aria-labelledby="loadingTitle">
+      <div class="loading-box">
+        <span class="spinner spinner-lg"></span>
+        <div class="loading-title" id="loadingTitle">Working…</div>
+        <div class="loading-detail" id="loadingDetail"></div>
+      </div>
+    </div>
     <div id="toastRoot" class="toast-root" aria-live="polite"></div>
     <div id="modalRoot" class="modal-root" hidden>
       <div class="modal-backdrop" data-close="1"></div>
