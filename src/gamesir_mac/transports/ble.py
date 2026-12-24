@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from typing import Any
+
+from .. import debuglog
+
+log = logging.getLogger("gamesir_mac.ble")
 
 SERVICE_UUID = "00008650-0000-1000-8000-00805f9b34fb"
 COMMAND_UUID = "0000865f-0000-1000-8000-00805f9b34fb"
@@ -38,30 +43,39 @@ def is_gcm_config_name(name: str | None) -> bool:
 
 async def _scan_async(timeout: float) -> list[dict[str, Any]]:
     bleak = _bleak()
+    log.info("BLE scan started (timeout %.1fs)", timeout)
+    debuglog.bluetooth_snapshot("during BLE scan")
     try:
         try:
             found = await bleak.BleakScanner.discover(timeout=timeout, return_adv=True)
         except TypeError:
             found = await bleak.BleakScanner.discover(timeout=timeout)
     except Exception as exc:
+        log.exception("Bluetooth scan failed")
         raise BleError(f"Bluetooth scan failed: {exc}") from exc
     out = []
     if isinstance(found, dict):
         iterable = [v[0] if isinstance(v, tuple) else v for v in found.values()]
     else:
         iterable = found
+    all_seen = []
     for dev in iterable:
         name = getattr(dev, "name", None)
+        addr = getattr(dev, "address", "")
+        rssi = getattr(dev, "rssi", None)
+        all_seen.append((name, addr, rssi))
+        log.debug("BLE scan saw name=%r address=%s rssi=%s", name, addr, rssi)
         if not is_gcm_config_name(name):
             continue
         out.append(
             {
-                "address": getattr(dev, "address", ""),
+                "address": addr,
                 "name": name,
-                "rssi": getattr(dev, "rssi", None),
+                "rssi": rssi,
                 "config_channel": True,
             }
         )
+    log.info("BLE scan finished: %d device(s) seen, %d GameSir config channel(s): %s", len(all_seen), len(out), [(d["name"], d["address"]) for d in out])
     out.sort(key=lambda d: (-(d["rssi"] or -999), d["name"] or ""))
     return out
 
@@ -99,18 +113,22 @@ class BleGcmTransport:
         bleak = _bleak()
         self._client = bleak.BleakClient(self.address, timeout=self.timeout)
         await self._client.connect()
+        log.info("BLE connected to %s", self.address)
         for uuid in (COMMAND_UUID, DATA_UUID):
             try:
                 await self._client.start_notify(
                     uuid, self._on_notify if uuid == COMMAND_UUID else (lambda *_: None)
                 )
-            except Exception:
-                pass
+                log.debug("BLE notifications enabled on %s", uuid)
+            except Exception as exc:
+                log.debug("BLE could not enable notifications on %s: %s", uuid, exc)
 
     def open(self) -> "BleGcmTransport":
+        log.info("BLE connecting to %s", self.address)
         try:
             self._run(self._connect_async(), timeout=self.timeout + 5)
         except Exception as exc:
+            log.exception("BLE connection to %s failed", self.address)
             self.close()
             raise BleError(f"Could not connect to {self.address}: {exc}") from exc
         return self
@@ -119,11 +137,12 @@ class BleGcmTransport:
         if self.closed:
             return
         self.closed = True
+        log.info("BLE disconnecting %s", self.address)
         try:
             if self._client is not None:
                 self._run(self._client.disconnect(), timeout=5)
         except Exception:
-            pass
+            log.debug("BLE disconnect raised", exc_info=True)
         try:
             self._loop.call_soon_threadsafe(self._loop.stop)
         except Exception:
@@ -136,11 +155,14 @@ class BleGcmTransport:
 
     async def _write_read(self, payload: bytes, accept, attempts: int = READ_ATTEMPTS) -> bytes:
         async with self._lock:
+            log.debug("-> ble 865F %s", debuglog.frame_hex(payload))
             try:
                 await self._client.write_gatt_char(COMMAND_UUID, payload, response=True)
             except Exception as exc:
+                log.warning("BLE write failed: %s", exc)
                 raise BleError(f"BLE write failed: {exc}") from exc
             last = b""
+            last_read_exc: Exception | None = None
             for _ in range(attempts):
                 await asyncio.sleep(READ_DELAY)
                 # Prefer a queued notification, then a read of 0x865F.
@@ -152,12 +174,22 @@ class BleGcmTransport:
                 if not last or not accept(last):
                     try:
                         last = bytes(await self._client.read_gatt_char(COMMAND_UUID))
-                    except Exception:
-                        pass
+                        last_read_exc = None
+                    except Exception as exc:
+                        last_read_exc = exc
                 if accept(last):
+                    log.debug("<- ble 865F %s", debuglog.frame_hex(last))
                     return last
+            log.warning(
+                "BLE no valid reply to %s after %d attempts (last=%s, read_error=%s)",
+                debuglog.frame_hex(payload),
+                attempts,
+                debuglog.frame_hex(last),
+                last_read_exc,
+            )
             raise BleError(
                 f"no valid reply to {payload[:3].hex(' ')} (last: {last.hex(' ') or 'nothing'})"
+                + (f": {last_read_exc}" if last_read_exc else "")
             )
 
     def exchange(self, frame: bytes) -> bytes:

@@ -29,12 +29,13 @@
       </div>
       <div class="top-actions">
         <span id="demoPill" class="pill pill-demo" hidden>Demo mode</span>
+        <button id="debugBtn" class="btn btn-ghost" hidden title="Download the current debug log file">Debug log</button>
         <button id="scanBtBtn" class="btn btn-ghost" title="Scan for Nova 2 Lite Bluetooth LE configuration channel">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 7 10 10-5 4V3l5 4L7 17"/></svg>
           Pair over Bluetooth
         </button>
         <button id="refreshBtn" class="btn btn-ghost" title="Rescan USB controllers">Rescan</button>
-        <button id="demoBtn" class="btn btn-ghost">Demo</button>
+        <button id="demoBtn" class="btn btn-ghost" hidden>Demo</button>
       </div>
     </header>
 
@@ -48,7 +49,7 @@
           <div id="deviceList" class="device-list"></div>
           <p id="emptyHint" class="hint">
             Plug in a GameSir receiver/cable, or use <strong>Pair over Bluetooth</strong> for the Nova 2 Lite config channel.
-            No controller? Press <strong>Demo</strong> to explore the full app.
+            <span id="emptyDemoHint" hidden>No controller? Press <strong>Demo</strong> to explore the full app.</span>
           </p>
         </section>
 
@@ -94,7 +95,7 @@
             light is green. Or pair <em>GameSir-Nova 2 Lite_xxxx</em> over Bluetooth with “Pair over Bluetooth”.
           </p>
           <div class="empty-actions">
-            <button class="btn btn-primary" id="emptyDemoBtn">Explore with demo controllers</button>
+            <button class="btn btn-primary" id="emptyDemoBtn" hidden>Explore with demo controllers</button>
             <button class="btn btn-ghost" id="emptyGuideBtn">Open pairing guides</button>
           </div>
         </div>

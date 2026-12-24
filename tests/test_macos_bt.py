@@ -1,0 +1,104 @@
+import json
+import unittest
+
+from gamesir_mac import registry
+from gamesir_mac.macos_bt import parse_system_profiler
+from gamesir_mac.manager import Manager
+
+
+SAMPLE = {
+    "SPBluetoothDataType": [
+        {
+            "controller_properties": {"controller_address": "AA:BB:CC:DD:EE:FF"},
+            "device_connected": [
+                {
+                    "Wireless Controller": {
+                        "device_address": "11:22:33:44:55:66",
+                        "device_connected": "Yes",
+                        "device_minorType": "Gamepad",
+                        "device_batteryLevel": "63%",
+                        "device_paired": "Yes",
+                    }
+                },
+                {
+                    "Pro Controller": {
+                        "device_address": "22:33:44:55:66:77",
+                        "device_connected": "Yes",
+                        "device_batteryLevelMain": "85%",
+                    }
+                },
+                {
+                    "AirPods Pro": {
+                        "device_address": "33:44:55:66:77:88",
+                        "device_connected": "Yes",
+                        "device_minorType": "Headphones",
+                        "device_batteryLevel": "90%",
+                    }
+                },
+                {
+                    "Magic Keyboard": {
+                        "device_address": "44:55:66:77:88:99",
+                        "device_connected": "Yes",
+                        "device_minorType": "Keyboard",
+                    }
+                },
+                {
+                    "Xbox Wireless Controller": {
+                        "device_address": "55:66:77:88:99:AA",
+                        "device_connected": "No",
+                        "device_minorType": "Gamepad",
+                    }
+                },
+            ],
+        }
+    ]
+}
+
+
+class MacBluetoothParsingTests(unittest.TestCase):
+    def test_parses_connected_gamepads_only(self):
+        devices = parse_system_profiler(json.dumps(SAMPLE))
+        names = [d["name"] for d in devices]
+        self.assertEqual(names, ["Wireless Controller", "Pro Controller"])
+        by_name = {d["name"]: d for d in devices}
+        self.assertEqual(by_name["Wireless Controller"]["battery"], 63)
+        self.assertEqual(by_name["Wireless Controller"]["address"], "11:22:33:44:55:66")
+        self.assertEqual(by_name["Pro Controller"]["battery"], 85)
+
+    def test_bad_json_and_empty_output(self):
+        self.assertEqual(parse_system_profiler(""), [])
+        self.assertEqual(parse_system_profiler("not json"), [])
+        self.assertEqual(parse_system_profiler("{}"), [])
+
+    def test_manager_bt_entries_and_guidance(self):
+        mgr = Manager()
+        generic = mgr._bt_device_item({
+            "name": "Wireless Controller",
+            "address": "11:22:33:44:55:66",
+            "battery": 63,
+        })
+        self.assertEqual(generic["model_id"], "bluetooth_connected")
+        self.assertTrue(generic["guide_only"])
+        self.assertEqual(generic["connection"], "bluetooth")
+        self.assertEqual(generic["battery"], 63)
+        self.assertIn("GameSir-Nova 2 Lite_xxxx", generic["note"])
+        self.assertIn("2.4 GHz dongle", generic["note"])
+
+        nova = mgr._bt_device_item({"name": "GameSir-Nova 2 Lite", "address": "aa", "battery": None})
+        self.assertEqual(nova["model_id"], "nova2lite")
+        self.assertIn("input only", nova["note"].lower())
+        sn = mgr._bt_device_item({"name": "GameSir-Nova Pro", "address": "bb", "battery": None})
+        self.assertEqual(sn["model_id"], "supernova")
+        xbox = mgr._bt_device_item({"name": "Xbox Wireless Controller", "address": "cc", "battery": None})
+        self.assertEqual(xbox["model_id"], "g7pro_xbox")
+
+        guide = mgr.guide("bluetooth_connected")
+        self.assertEqual(guide["model"]["id"], "bluetooth_connected")
+        notes = " ".join(guide["model"]["notes"])
+        self.assertIn("input", notes.lower())
+        self.assertIn("Wireless Controller", notes)
+        self.assertIn("bluetooth", guide["guide"])
+
+
+if __name__ == "__main__":
+    unittest.main()

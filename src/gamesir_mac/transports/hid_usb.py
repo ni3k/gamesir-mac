@@ -8,12 +8,16 @@ so the protocol code can be tested without hardware.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from .. import debuglog
 from ..protocols import gcm, supernova as sn
+
+log = logging.getLogger("gamesir_mac.hid")
 
 VID = 0x3537
 
@@ -61,7 +65,23 @@ def enumerate_hid(vid: int = 0, pid: int = 0) -> list[dict[str, Any]]:
             item["path_str"] = _path_str(item.get("path", ""))
             out.append(item)
     except Exception as exc:
+        log.exception("hidapi enumerate(%#x, %#x) failed", vid, pid)
         raise HidError(f"hidapi enumerate failed: {exc}") from exc
+    log.debug(
+        "enumerate vid=%#x pid=%#x -> %d device(s): %s",
+        vid,
+        pid,
+        len(out),
+        [
+            (
+                f"{int(d.get('vendor_id', 0)):04x}:{int(d.get('product_id', 0)):04x}",
+                f"usage_page={d.get('usage_page')}",
+                f"if={d.get('interface_number')}",
+                d.get("product_string"),
+            )
+            for d in out
+        ],
+    )
     return out
 
 
@@ -86,7 +106,9 @@ class SuperNovaHidLink:
         try:
             dev.open_path(path if isinstance(path, bytes) else path.encode())
         except Exception as exc:
+            log.warning("Super Nova HID open failed for %r: %s", _path_str(path), exc)
             raise HidError(f"Could not open Super Nova HID channel: {exc}") from exc
+        log.debug("Super Nova HID channel opened: %r", _path_str(path))
         try:
             dev.set_nonblocking(1)
         except Exception:
@@ -137,9 +159,11 @@ class SuperNovaHidLink:
         out = frame.ljust(sn.OUT_REPORT_LEN, b"\x00")
         with self._lock:
             self._drain()
+            log.debug("-> sn %-24s %s", name, debuglog.frame_hex(frame))
             try:
                 written = self.dev.write(out)
             except Exception as exc:
+                log.warning("Super Nova HID write failed for %s: %s", name, exc)
                 raise HidError(f"HID write failed: {exc}") from exc
             if written is not None and written < 0:
                 raise HidError("HID write was rejected")
@@ -150,8 +174,15 @@ class SuperNovaHidLink:
                 except TimeoutError:
                     break
                 reply = sn.decode_reply(report)
+                if reply:
+                    log.debug(
+                        "<- sn %-24s %s",
+                        name,
+                        debuglog.frame_hex(report[: 1 + min(report[1], len(report) - 1)]),
+                    )
                 if reply and reply[:2] == (group, op):
                     return reply[2]
+            log.warning("Super Nova timeout waiting for %s", name)
             raise TimeoutError(f"no reply to {name} within {self.timeout:.1f}s")
 
     def request(self, name: str, payload: bytes = b"") -> bytes:
@@ -189,7 +220,9 @@ class GcmHidTransport:
         try:
             dev.open_path(path if isinstance(path, bytes) else path.encode())
         except Exception as exc:
+            log.warning("GCM HID open failed for %r: %s", _path_str(path), exc)
             raise HidError(f"Could not open GameSir HID channel: {exc}") from exc
+        log.debug("GCM HID channel opened: %r", _path_str(path))
         try:
             dev.set_nonblocking(1)
         except Exception:
@@ -245,6 +278,7 @@ class GcmHidTransport:
     def exchange(self, frame: bytes) -> bytes:
         frame = bytes(frame)
         with self._lock:
+            log.debug("-> gcm %s", debuglog.frame_hex(frame))
             self._drain()
             self._write_report(frame)
             last = b""
@@ -265,11 +299,15 @@ class GcmHidTransport:
                     continue
                 last = report
                 if last:
-                    return gcm.trim_report(last)
+                    trimmed = gcm.trim_report(last)
+                    log.debug("<- gcm %s", debuglog.frame_hex(trimmed))
+                    return trimmed
+            log.warning("GCM timeout waiting for reply to %s (last=%s)", debuglog.frame_hex(frame), debuglog.frame_hex(last))
             raise HidError(f"No reply to command {frame[:1].hex()} (last: {last.hex()})")
 
     def basic_info(self) -> bytes:
         with self._lock:
+            log.debug("-> gcm basic_info 01 01")
             self._drain()
             self._write_report(gcm.basic_info_query())
             for _ in range(self.READ_ATTEMPTS):
@@ -283,11 +321,14 @@ class GcmHidTransport:
                 if len(report) > 1 and report[0] == 0 and report[1] == gcm.STATE_REPORT:
                     self._absorb(report)
                     continue
+                log.debug("<- gcm basic_info %s", debuglog.frame_hex(report[:24]))
                 return report
+            log.warning("GCM timeout waiting for basic info")
             raise HidError("No basic-info reply from controller")
 
     def write_raw(self, payload: bytes) -> None:
         with self._lock:
+            log.debug("-> gcm raw %s", debuglog.frame_hex(payload))
             self._write_report(bytes(payload))
 
     def poll_state(self) -> bytes | None:

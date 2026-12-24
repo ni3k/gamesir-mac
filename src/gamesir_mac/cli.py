@@ -12,7 +12,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, debuglog
 from .manager import Manager
 from .server import create_server, launch_url
 
@@ -71,11 +71,11 @@ def _doctor() -> int:
     print("\nUSB HID scan:")
     info = mgr.system_info()
     print(info.get("hid_devices") or "(none)")
-    print("\nControllable devices:")
+    print("\nControllable / connected devices:")
     devices = mgr.list_devices(force=True)
     info = mgr.system_info()
     if not devices:
-        print("  none found (use --demo to try simulated controllers)")
+        print("  none found (use --demo to try simulated controllers, or --debug for logs)")
     for d in devices:
         tag = "guide only" if d["guide_only"] else ("demo" if d["demo"] else "controllable")
         bat = ""
@@ -113,12 +113,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--doctor", action="store_true", help="print USB/HID diagnostics and exit")
     parser.add_argument("--scan-bt", action="store_true", help="scan for Bluetooth LE config channels and exit")
     parser.add_argument("--verbose", action="store_true", help="log HTTP requests")
+    parser.add_argument("--debug", action="store_true", help="write a detailed, secret-redacted debug log for troubleshooting")
+    parser.add_argument("--debug-log", metavar="PATH", help="where to write the --debug log (default: logs folder, timestamped)")
     parser.add_argument("--new", action="store_true", help="start a new instance even if one is already running")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     args = parser.parse_args(argv)
 
+    debug_path: Path | None = None
+    if args.debug:
+        debug_path = debuglog.setup(True, args.debug_log, verbose=args.verbose)
+        if debug_path is None:
+            print("Could not create the debug log file; continuing without file logging.", file=sys.stderr, flush=True)
+        else:
+            print(f"Debug log: {debug_path}", flush=True)
+    else:
+        debuglog.setup(False, verbose=args.verbose)
+
     if args.doctor:
-        return _doctor()
+        if args.debug:
+            debuglog.startup_snapshot()
+        code = _doctor()
+        debuglog.session_stop()
+        return code
     if args.scan_bt:
         mgr = Manager()
         try:
@@ -131,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         for d in devices:
             print(f"{d['address']}  {d['name']}  rssi={d.get('rssi')}")
+        debuglog.session_stop()
         return 0
 
     if not args.new:
@@ -138,21 +155,35 @@ def main(argv: list[str] | None = None) -> int:
         if existing:
             url = existing.get("url")
             print(f"{APP_NAME} is already running.")
+            if args.debug:
+                print("Use --new to start a separate instance with its own debug log.")
             if url:
                 print(f"Open: {url}")
                 if not args.no_open:
                     webbrowser.open(url)
             return 0
 
+    debuglog.startup_snapshot()
     mgr = Manager()
     if args.demo:
         mgr.start_demo()
-    server = create_server(manager=mgr, host=args.host, port=args.port, verbose=args.verbose)
+    server = create_server(
+        manager=mgr,
+        host=args.host,
+        port=args.port,
+        verbose=args.verbose,
+        allow_demo=args.demo,
+        debug=args.debug,
+        debug_log=str(debug_path) if debug_path else None,
+    )
     url = launch_url(server)
     _save_session(server.server_address[1], server.ctx.token, url)
-    print(f"{APP_NAME} {__version__}")
-    print(f"Open: {url}")
-    print("Press Ctrl+C to quit.")
+    print(f"{APP_NAME} {__version__}", flush=True)
+    print(f"Open: {url}", flush=True)
+    if debug_path:
+        print(f"Debug log: {debug_path}", flush=True)
+        print("Reproduce the problem, then stop the app (Ctrl+C) and share that log file.", flush=True)
+    print("Press Ctrl+C to quit.", flush=True)
     if not args.no_open:
         threading.Thread(target=lambda: (time.sleep(0.4), webbrowser.open(url)), daemon=True).start()
     try:
@@ -160,14 +191,18 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nStopping…")
     finally:
+        debuglog.logger("startup").info("GameSir Mac shutting down")
         try:
             mgr.stop_demo()
             for sid in list(getattr(mgr, "_sessions", {})):
                 mgr.disconnect_manual(sid)
         except Exception:
-            pass
+            debuglog.logger("startup").exception("Shutdown cleanup failed")
         _clear_session()
         server.server_close()
+        debuglog.session_stop()
+        if debug_path:
+            print(f"Debug log saved: {debug_path}")
     return 0
 
 

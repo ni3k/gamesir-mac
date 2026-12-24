@@ -14,6 +14,9 @@ const app = {
   activeSessionId: null,
   activeTab: 'settings',
   demo: false,
+  demoAllowed: false,
+  debug: false,
+  debugLogPath: null,
   guideOnly: null,
   liveData: null,
   liveTimer: null,
@@ -162,24 +165,43 @@ function hexToRgb(hex) {
 /* ---------- device list ---------- */
 function deviceIconSvg() { return ICON_PAD; }
 
+function applyServerFlags() {
+  const demoBtn = $('#demoBtn');
+  if (demoBtn) {
+    demoBtn.hidden = !app.demoAllowed;
+    demoBtn.textContent = app.demo ? 'Exit demo' : 'Demo';
+  }
+  const emptyDemo = $('#emptyDemoBtn');
+  if (emptyDemo) emptyDemo.hidden = !app.demoAllowed;
+  const emptyHint = $('#emptyDemoHint');
+  if (emptyHint) emptyHint.hidden = !app.demoAllowed;
+  const debugBtn = $('#debugBtn');
+  if (debugBtn) debugBtn.hidden = !app.debug;
+  const pill = $('#demoPill');
+  if (pill) pill.hidden = !app.demo;
+}
+
 function renderDeviceList() {
   const root = $('#deviceList');
   root.innerHTML = '';
   const real = app.devices.filter((d) => !d.guide_only);
-  const guides = app.devices.filter((d) => d.guide_only);
   $('#deviceCount').textContent = String(real.length);
   for (const d of app.devices) {
     const isGuideOnly = d.guide_only;
+    const isBtConnected = isGuideOnly && String(d.connection || '').toLowerCase().includes('bluetooth');
     const active = isGuideOnly
       ? (app.guideOnly && app.guideOnly.device.id === d.id)
       : (d.active && app.state && app.state.session_id === d.session_id);
     const tags = [];
-    if (isGuideOnly) {
+    if (isBtConnected) {
+      tags.push(el('span', { class: 'tag tag-green', text: 'Connected' }));
+      tags.push(el('span', { class: 'tag tag-yellow', text: 'Input only' }));
+    } else if (isGuideOnly) {
       tags.push(el('span', { class: 'tag tag-yellow', text: 'Guide only' }));
     } else if (d.config === 'full') {
       tags.push(el('span', { class: 'tag tag-green', text: 'Full settings' }));
     }
-    if (!isGuideOnly && d.battery !== null && d.battery !== undefined) {
+    if ((!isGuideOnly || isBtConnected) && d.battery !== null && d.battery !== undefined) {
       tags.push(el('span', { class: 'tag tag-blue', text: `${d.battery}%${d.charging ? ' ⚡' : ''}` }));
     } else if (d.charging) {
       tags.push(el('span', { class: 'tag tag-blue', text: 'Charging ⚡' }));
@@ -247,8 +269,7 @@ async function loadDevices(force = false) {
     const data = await api('/api/devices' + (force ? '?force=1' : ''));
     app.devices = data.devices || [];
     app.demo = !!data.demo;
-    $('#demoPill').hidden = !app.demo;
-    $('#demoBtn').textContent = app.demo ? 'Exit demo' : 'Demo';
+    applyServerFlags();
     renderDeviceList();
     const active = app.devices.find((d) => !d.guide_only && d.active);
     if (active) {
@@ -938,14 +959,30 @@ function loadProfiles() {
 function saveProfiles(list) {
   try { localStorage.setItem(PROFILE_KEY, JSON.stringify(list)); } catch (_) { toast('Could not save profiles in browser storage.', 'error'); }
 }
-function downloadJson(name, obj) {
-  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+function downloadBlob(name, blob) {
   const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: name });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function downloadJson(name, obj) {
+  downloadBlob(name, new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
+}
+function downloadText(name, text) {
+  downloadBlob(name, new Blob([text], { type: 'text/plain;charset=utf-8' }));
+}
+
+async function downloadDebugLog() {
+  try {
+    const res = await api('/api/debug-log');
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    downloadText(`gamesir-mac-debug-${stamp}.log`, res.content);
+    toast(`Debug log downloaded from ${res.path}`, 'ok', 4500);
+  } catch (e) {
+    toast(e.message, 'error', 6000);
+  }
 }
 
 function renderBackup() {
@@ -972,6 +1009,19 @@ function renderBackup() {
   backupCard.append(actions);
   backupCard.append(el('p', { class: 'hint', style: 'margin-top:10px', text: 'Backups can contain the controller’s Bluetooth pairing and calibration data for some models — keep them private.' }));
   root.append(backupCard);
+
+  // Debug log card (only when started with --debug)
+  if (app.debug) {
+    const debugCard = el('div', { class: 'card' });
+    debugCard.append(el('div', { class: 'card-head' }, el('div', {},
+      el('h3', { text: 'Debug log' }),
+      el('p', { class: 'muted', text: 'Detailed logs are being recorded for this session (launch tokens are redacted). Reproduce the problem, then download and share the log file.' }),
+    )));
+    const pathEl = el('p', { class: 'hint', style: 'margin-bottom:10px;overflow-wrap:anywhere', text: `File: ${app.debugLogPath || '(unknown path)'}` });
+    debugCard.append(pathEl);
+    debugCard.append(el('button', { class: 'btn', text: 'Download debug log', onclick: downloadDebugLog }));
+    root.append(debugCard);
+  }
 
   // Profiles card
   const profCard = el('div', { class: 'card' });
@@ -1228,12 +1278,12 @@ function renderAll() {
 
 /* ---------- events ---------- */
 async function toggleDemo() {
+  if (!app.demoAllowed) return;
   try {
     const res = await api('/api/demo', { method: 'POST', body: { enabled: !app.demo } });
     app.devices = res.devices || [];
     app.demo = !!res.demo;
-    $('#demoPill').hidden = !app.demo;
-    $('#demoBtn').textContent = app.demo ? 'Exit demo' : 'Demo';
+    applyServerFlags();
     if (app.demo) {
       app.guideOnly = null;
       const active = app.devices.find((d) => d.active);
@@ -1261,6 +1311,7 @@ function wireEvents() {
   $('#demoBtn').addEventListener('click', toggleDemo);
   $('#emptyDemoBtn').addEventListener('click', () => { if (!app.demo) toggleDemo(); });
   $('#emptyGuideBtn').addEventListener('click', () => openModelGuide('supernova'));
+  $('#debugBtn').addEventListener('click', downloadDebugLog);
   $('#scanBtBtn').addEventListener('click', openBluetoothModal);
   $('#applyBtn').addEventListener('click', applyChanges);
   $('#discardBtn').addEventListener('click', discardChanges);
@@ -1284,6 +1335,10 @@ async function boot() {
   try {
     const ping = await api('/api/ping');
     app.demo = !!ping.demo;
+    app.demoAllowed = !!ping.demo_allowed;
+    app.debug = !!ping.debug;
+    app.debugLogPath = ping.debug_log || null;
+    applyServerFlags();
   } catch (e) {
     toast(e.message, 'error', 8000);
   }

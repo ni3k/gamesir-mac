@@ -18,7 +18,7 @@ The app runs a tiny local web server on `127.0.0.1`, opens a control panel in yo
 | Nova 2 Lite | USB/dongle green (Xbox) mode | Configuration works; for native macOS games switch to blue (DualShock 4) or red (Switch) mode, or run through Steam |
 | All other GameSir families | — | USB identity detection + per-model pairing/mode guide (button combos, Bluetooth names, macOS notes). Full editing for them is on the roadmap |
 
-**Demo mode** (`Demo` button or `--demo`) loads simulated Super Nova and Nova 2 Lite controllers so you can explore every screen without hardware.
+**Demo mode** is opt-in: run `gamesir-mac --demo` to load simulated Super Nova and Nova 2 Lite controllers. When started normally, the app has no demo button or demo prompt and only touches real hardware.
 
 ## Install on a MacBook
 
@@ -39,7 +39,7 @@ The first time macOS asks whether Terminal/Python may access Bluetooth, allow it
 
 Try it with simulated controllers: `gamesir-mac --demo`.
 
-Diagnostics: `gamesir-mac --doctor` prints every GameSir USB HID collection and whether it is controllable. Uninstall with `sh scripts/install-macos.sh --uninstall`.
+Diagnostics: `gamesir-mac --doctor` prints every GameSir USB HID collection and whether it is controllable. For troubleshooting, run `gamesir-mac --debug` (see [Debug logs](#debug-logs)). Uninstall with `sh scripts/install-macos.sh --uninstall`.
 
 ## Connect your controller
 
@@ -57,6 +57,15 @@ Diagnostics: `gamesir-mac --doctor` prints every GameSir USB HID collection and 
 - **Wireless configuration over Bluetooth LE:** with the pad off, hold **Home + A** for 2 seconds until the light flashes yellow (Android mode). Click **Pair over Bluetooth** in GameSir Mac and connect the `GameSir-Nova 2 Lite_xxxx` entry (the BLE GCM config channel). The classic gamepad identity (`GameSir-Nova 2 Lite`) is paired as usual in System Settings → Bluetooth.
 - **Live input** is shown in the app over USB/dongle. Over Bluetooth LE the config channel on firmware 8201 doesn't stream live input.
 
+### “I paired it as DualShock/Switch and don't see settings”
+
+A controller paired in Bluetooth **DualShock 4 / Switch Pro / Xbox** mode is a normal macOS gamepad, so macOS shows it in System Settings → Bluetooth and games can use it. Those standard identities do **not** include GameSir's configuration channel:
+
+- GameSir Mac now lists Bluetooth-connected gamepads under **Controllers** with **Connected · Input only** and the relevant instructions. Click it to read how to configure that model.
+- **Nova 2 Lite:** configure over USB-C / 2.4 GHz dongle (green mode), or pair the separate BLE channel `GameSir-Nova 2 Lite_xxxx` in Android mode (`Home + A`, yellow flash) using **Pair over Bluetooth**.
+- **Super Nova:** configuration is only available over the 2.4 GHz dongle. Settings saved there stay on the controller and follow it into Bluetooth DS4/Switch play.
+- If a USB-connected controller still doesn't appear, run `gamesir-mac --debug` and share the log file.
+
 ### Everything else
 
 Use the **Pairing guides** list in the sidebar for per-model button combinations (G7 Pro XBox hidden Bluetooth Xbox mode, Cyclone 2, Tarantula, Nova Lite, G7 SE, etc.) and macOS compatibility notes. Recognized GameSir USB devices show up under **Controllers** as “Guide only”.
@@ -67,7 +76,7 @@ Use the **Pairing guides** list in the sidebar for per-model button combinations
 - **Live input** — real-time sticks, triggers, D-pad and buttons decoded from the Nova 2 Lite's `0xF4` reports. One-click **Send test pulse** previews vibration.
 - **Connect & modes** — step-by-step instructions for every connection type, tailored to your model, with a shortcut to macOS Bluetooth settings.
 - **Profiles & backup** — download/copy a full controller backup, restore from a file with rollback, restore factory defaults (Nova 2 Lite), save unlimited named local profiles, load them into the editor, apply with one click, export/import JSON.
-- **Hot-plug friendly** — the sidebar polls USB every few seconds and connects automatically when a supported controller appears. Launching the app while it is already running just re-opens the existing panel.
+- **Hot-plug friendly** — the sidebar polls USB every few seconds and connects automatically when a supported controller appears. Bluetooth-connected DualShock/Switch/Xbox gamepads also appear in the sidebar, marked **Connected · Input only**, with model-specific guidance. Launching the app while it is already running just re-opens the existing panel.
 
 ### Safety rails
 
@@ -80,13 +89,36 @@ Use the **Pairing guides** list in the sidebar for per-model button combinations
 
 ```sh
 gamesir-mac                 # start UI and open the browser
-gamesir-mac --demo          # start with simulated controllers
+gamesir-mac --demo          # start with simulated controllers (demo is hidden otherwise)
+gamesir-mac --debug         # record a detailed, token-redacted troubleshooting log
+gamesir-mac --debug-log /tmp/gs.log   # choose the debug log path
 gamesir-mac --no-open       # start UI without opening a browser
 gamesir-mac --doctor        # print USB HID diagnostics
 gamesir-mac --scan-bt       # scan for BLE config channels and exit
 gamesir-mac --port 8765     # fixed port
-gamesir-mac --new           # force a second instance
+gamesir-mac --new           # force a second instance (needed for a separate --debug run)
 ```
+
+## Debug logs
+
+When something fails to connect or a setting errors, run:
+
+```sh
+gamesir-mac --debug --new
+```
+
+This writes a timestamped log file (default `~/Library/Logs/GameSirMac/debug-YYYYMMDD-HHMMSS.log` on macOS, `~/.local/state/gamesir-mac/` on Linux) and prints its path. The log records:
+
+- environment info (macOS version, Python, hidapi/bleak versions), every GameSir USB HID collection with its usage page/interface/path
+- macOS Bluetooth state (`system_profiler SPBluetoothDataType -json`) at startup and around BLE scans
+- every Bluetooth LE scan result, connect attempt, exception and GATT write/read, including raw hex frames
+- every USB GCM/Super Nova request and reply frame, timeouts and errors
+- every local HTTP API request/response error and full tracebacks
+- `--debug` also enables the **Debug log** button in the app header and a **Debug log** card under **Profiles & backup** to download the current file.
+
+Launch tokens and auth cookies are automatically redacted. The log may still contain your controller's MAC/Bluetooth address and local username in file paths, so review it before posting publicly.
+
+Reproduce the failure (e.g. pair the controller, open Pair over Bluetooth, click Connect, apply a setting), stop the app with `Ctrl+C`, then share the printed `.log` file. `gamesir-mac --debug --doctor` also saves a diagnostic snapshot useful for USB detection problems.
 
 ## Development and tests
 

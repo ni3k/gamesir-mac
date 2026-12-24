@@ -19,18 +19,30 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, debuglog
 from .devices.base import DeviceError
 from .manager import Manager
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+_log = debuglog.logger("server")
 
 
 class AppContext:
-    def __init__(self, manager: Manager | None = None, token: str | None = None):
+    def __init__(
+        self,
+        manager: Manager | None = None,
+        token: str | None = None,
+        *,
+        allow_demo: bool = False,
+        debug: bool = False,
+        debug_path: str | None = None,
+    ):
         self.manager = manager or Manager()
         self.token = token or secrets.token_urlsafe(24)
         self.lock = threading.RLock()
+        self.allow_demo = allow_demo
+        self.debug = debug
+        self.debug_path = debug_path
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -44,6 +56,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:  # quieter console
         if getattr(self.server, "verbose", False):
             super().log_message(fmt, *args)
+        if self.ctx.debug:
+            _log.debug("http %s", debuglog.redact(fmt % args))
 
     # -- response helpers --------------------------------------------------
 
@@ -110,18 +124,22 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             self._error("Invalid Host header", 403)
             return
+        debuglog.log_request("GET", self.path, [self.ctx.token])
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
         if path.startswith("/api/"):
             if not self._token_ok((qs.get("token") or [None])[0]):
+                _log.warning("GET %s rejected: missing or invalid token", path)
                 self._error("Missing or invalid token", 403)
                 return
             try:
                 self._handle_get(path, qs)
             except DeviceError as exc:
+                _log.warning("GET %s failed: %s", path, exc)
                 self._error(str(exc), 400)
             except Exception as exc:  # pragma: no cover - defensive
+                _log.exception("GET %s crashed", path)
                 if getattr(self.server, "verbose", False):
                     traceback.print_exc()
                 self._error(f"Internal error: {exc}", 500)
@@ -138,14 +156,18 @@ class Handler(BaseHTTPRequestHandler):
             self._error("Not found", 404)
             return
         if not self._token_ok():
+            _log.warning("POST %s rejected: missing or invalid token", path)
             self._error("Missing or invalid token", 403)
             return
         try:
             data = self._read_json()
+            debuglog.log_request("POST", path, [self.ctx.token], data)
             self._handle_post(path, data)
         except DeviceError as exc:
+            _log.warning("POST %s failed: %s", path, exc)
             self._error(str(exc), 400)
         except Exception as exc:  # pragma: no cover - defensive
+            _log.exception("POST %s crashed", path)
             if getattr(self.server, "verbose", False):
                 traceback.print_exc()
             self._error(f"Internal error: {exc}", 500)
@@ -192,9 +214,40 @@ class Handler(BaseHTTPRequestHandler):
         m = self.ctx.manager
         with self.ctx.lock:
             if path == "/api/ping":
-                self._json({"ok": True, "app": APP_NAME, "version": __version__, "demo": m.demo})
+                self._json(
+                    {
+                        "ok": True,
+                        "app": APP_NAME,
+                        "version": __version__,
+                        "demo": m.demo,
+                        "demo_allowed": self.ctx.allow_demo,
+                        "debug": self.ctx.debug,
+                        "debug_log": self.ctx.debug_path,
+                    }
+                )
             elif path == "/api/system":
-                self._json({"ok": True, **m.system_info()})
+                self._json(
+                    {
+                        "ok": True,
+                        **m.system_info(),
+                        "demo_allowed": self.ctx.allow_demo,
+                        "debug": self.ctx.debug,
+                        "debug_log": self.ctx.debug_path,
+                    }
+                )
+            elif path == "/api/debug-log":
+                if not self.ctx.debug or not self.ctx.debug_path:
+                    raise DeviceError(
+                        "Debug logging is off. Start GameSir Mac with --debug to record a log."
+                    )
+                log_file = Path(self.ctx.debug_path)
+                if not log_file.is_file():
+                    raise DeviceError(f"Debug log file not found: {log_file}")
+                text = log_file.read_text(encoding="utf-8", errors="replace")
+                max_chars = 2_000_000
+                if len(text) > max_chars:
+                    text = "… (truncated to the last 2 MB) …\n" + text[-max_chars:]
+                self._json({"ok": True, "path": str(log_file), "content": text})
             elif path == "/api/models":
                 self._json({"ok": True, "models": m.models()})
             elif path == "/api/guide":
@@ -225,6 +278,10 @@ class Handler(BaseHTTPRequestHandler):
         m = self.ctx.manager
         with self.ctx.lock:
             if path == "/api/demo":
+                if not self.ctx.allow_demo:
+                    raise DeviceError(
+                        "Demo mode is disabled. Start GameSir Mac with --demo to use simulated controllers."
+                    )
                 enabled = bool(data.get("enabled"))
                 if enabled:
                     devices = m.start_demo()
@@ -303,8 +360,24 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 0,
     verbose: bool = False,
+    *,
+    allow_demo: bool = False,
+    debug: bool = False,
+    debug_log: str | None = None,
 ) -> LocalServer:
-    ctx = AppContext(manager=manager, token=token)
+    debug_path = debug_log
+    if debug:
+        resolved = debuglog.setup(True, debug_log, verbose=verbose)
+        debug_path = str(resolved) if resolved else None
+    else:
+        debuglog.setup(False, verbose=verbose)
+    ctx = AppContext(
+        manager=manager,
+        token=token,
+        allow_demo=allow_demo,
+        debug=bool(debug and debug_path),
+        debug_path=debug_path,
+    )
     return LocalServer((host, port), ctx, verbose=verbose)
 
 

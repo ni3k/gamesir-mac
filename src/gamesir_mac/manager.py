@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import logging
+import sys
 import threading
 import time
 from typing import Any
 
-from . import registry
+from . import debuglog, macos_bt, registry
 from .devices.base import DeviceError, Session
 from .devices.nova2lite import Nova2LiteSession
 from .devices.supernova import SuperNovaSession
 from .protocols import supernova as sn
 from .simulator import make_demo_sessions
 from .transports import ble, hid_usb
+
+log = logging.getLogger("gamesir_mac.manager")
 
 
 class Manager:
@@ -35,6 +39,8 @@ class Manager:
         return self._demo
 
     def _add_warning(self, text: str) -> None:
+        if text:
+            log.warning("%s", text)
         if text and text not in self._warnings:
             self._warnings.append(text)
             del self._warnings[:-6]
@@ -92,6 +98,12 @@ class Manager:
             self._add_warning(f"USB scan failed: {exc}")
             return
 
+        log.debug(
+            "USB scan: supernova_candidates=%s nova2lite_candidates=%s hid_entries=%d",
+            [d.get("path_str") for d in supernova_entries],
+            [(d.get("product_id"), d.get("path_str")) for d in nova_entries],
+            len(all_hid),
+        )
         present: set[str] = set()
         # Super Nova dongle (shared PID 0x103E: ask the device who it is).
         # The dongle exposes several HID collections; try them until the
@@ -120,7 +132,9 @@ class Manager:
                 self._sessions[sid] = session
                 present.add(sid)
                 sn_found = True
+                log.info("Super Nova connected over dongle: %s", entry.get("path_str"))
             except DeviceError as exc:
+                log.warning("Super Nova probe failed on %s: %s", entry.get("path_str"), exc)
                 if link is not None:
                     link.close()
                 if "not a Super Nova" in str(exc):
@@ -129,6 +143,7 @@ class Manager:
                     break
                 sn_error = str(exc)
             except Exception as exc:
+                log.exception("Super Nova open failed on %s", entry.get("path_str"))
                 if link is not None:
                     link.close()
                 sn_error = str(exc)
@@ -167,7 +182,9 @@ class Manager:
                 session._open_info()
                 self._sessions[sid] = session
                 present.add(sid)
+                log.info("Nova 2 Lite connected over %s: PID %04x %s", connection, pid, entry.get("path_str"))
             except Exception as exc:
+                log.warning("Nova 2 Lite open failed on %s: %s", entry.get("path_str"), exc)
                 if transport is not None:
                     transport.close()
                 self._add_warning(
@@ -263,6 +280,15 @@ class Manager:
                         "demo": self._demo,
                     }
                 )
+            # Classic Bluetooth gamepads connected through macOS.  They are
+            # visible to games but carry no GameSir settings channel, so they
+            # appear as "connected, input only" with the relevant guidance.
+            if not self._demo and sys.platform == "darwin":
+                try:
+                    for bt in macos_bt.connected_bluetooth_gamepads():
+                        items.append(self._bt_device_item(bt))
+                except Exception:
+                    log.exception("Could not read macOS Bluetooth gamepads")
             for g in self._guide_detected:
                 model = registry.MODEL_BY_ID.get(g["model_id"])
                 items.append(
@@ -285,6 +311,59 @@ class Manager:
                     }
                 )
             return items
+
+    def _bt_device_item(self, bt: dict[str, Any]) -> dict[str, Any]:
+        name = bt.get("name") or "Bluetooth gamepad"
+        matches = registry.find_models_for_bluetooth_name(name)
+        if len(matches) == 1:
+            model = matches[0]
+            model_id = model.id
+            model_name = model.name
+        else:
+            model_id = "bluetooth_connected"
+            model_name = f"Bluetooth gamepad · {name}"
+        if model_id == "nova2lite":
+            note = (
+                "Connected over Bluetooth as the classic gamepad (input only). "
+                "For wireless configuration, put the Nova 2 Lite in Android mode "
+                "(hold Home + A until the light flashes yellow) and connect its "
+                "separate BLE channel “GameSir-Nova 2 Lite_xxxx” with “Pair over "
+                "Bluetooth”, or use USB-C / the 2.4 GHz dongle."
+            )
+        elif model_id == "supernova":
+            note = (
+                "Connected over Bluetooth as a native macOS gamepad (input only). "
+                "GameSir Mac can configure a Super Nova over its 2.4 GHz dongle; "
+                "settings saved there stay on the controller."
+            )
+        else:
+            note = (
+                f"Connected to macOS over Bluetooth as “{name}” (input only). "
+                "Bluetooth DualShock/Switch identities carry game input but not "
+                "GameSir's settings channel. Nova 2 Lite can be configured over "
+                "USB-C/2.4 GHz dongle, or wirelessly via its BLE channel "
+                "“GameSir-Nova 2 Lite_xxxx” (Android mode, Home + A). Super Nova "
+                "is configured over the 2.4 GHz dongle."
+            )
+        addr = bt.get("address") or ""
+        return {
+            "id": f"bt:{addr or name}",
+            "session_id": f"bt:{addr or name}",
+            "model_id": model_id,
+            "model": model_name,
+            "connection": "bluetooth",
+            "transport": "Bluetooth (connected via macOS)",
+            "identity": addr or name,
+            "battery": bt.get("battery"),
+            "charging": False,
+            "firmware": None,
+            "config": "guide",
+            "guide_only": True,
+            "active": False,
+            "demo": False,
+            "note": note,
+            "bluetooth_name": name,
+        }
 
     def select(self, sid: str) -> dict[str, Any]:
         with self._lock:
@@ -362,8 +441,11 @@ class Manager:
 
     def scan_bluetooth(self, timeout: float = 6.0) -> list[dict[str, Any]]:
         try:
-            return ble.scan_gcm(timeout=min(max(timeout, 2.0), 15.0))
+            devices = ble.scan_gcm(timeout=min(max(timeout, 2.0), 15.0))
+            log.info("Bluetooth config scan returned %d device(s)", len(devices))
+            return devices
         except Exception as exc:
+            log.warning("Bluetooth config scan failed: %s", exc)
             raise DeviceError(str(exc)) from exc
 
     def connect_bluetooth(self, address: str) -> dict[str, Any]:
@@ -377,6 +459,7 @@ class Manager:
                 return self.state(sid)
         transport = None
         try:
+            log.info("Connecting to Bluetooth controller %s", address)
             transport = ble.BleGcmTransport(address)
             transport.open()
             session = Nova2LiteSession(
@@ -387,6 +470,7 @@ class Manager:
             )
             session._open_info()
         except Exception as exc:
+            log.exception("Bluetooth connect to %s failed", address)
             if transport is not None:
                 transport.close()
             raise DeviceError(str(exc)) from exc
@@ -394,6 +478,7 @@ class Manager:
             self._sessions[sid] = session
             self._manual.add(sid)
             self._active_id = sid
+            log.info("Bluetooth controller %s connected and identified", address)
             return self.state(sid)
 
     def disconnect_manual(self, sid: str) -> list[dict[str, Any]]:
@@ -421,6 +506,23 @@ class Manager:
             }
 
     def guide(self, model_id: str | None = None) -> dict[str, Any]:
+        if model_id == "bluetooth_connected":
+            guide = registry.default_guide()
+            model = {
+                "id": "bluetooth_connected",
+                "name": "Bluetooth controller",
+                "family": "Bluetooth HID",
+                "protocol": "hid",
+                "config": "guide",
+                "notes": [
+                    "macOS reads Bluetooth GameSir pads as a DualShock 4 (“Wireless Controller”), Switch Pro Controller (“Pro Controller”) or Xbox controller. These identities carry game input, rumble and battery, but not GameSir's settings channel.",
+                    "Nova 2 Lite: wireless configuration uses a separate Bluetooth LE channel, “GameSir-Nova 2 Lite_xxxx”. Put the pad in Android mode (hold Home + A until the light flashes yellow) and use “Pair over Bluetooth”.",
+                    "Super Nova: configuration is available over the 2.4 GHz dongle and stays stored on the controller for Bluetooth play.",
+                    "macOS reconnects a paired controller automatically when it turns on.",
+                ],
+                "guide": guide,
+            }
+            return {"model": model, "guide": guide}
         if model_id and model_id in registry.MODEL_BY_ID:
             model = registry.MODEL_BY_ID[model_id]
             return {"model": model.to_dict(), "guide": model.guide}

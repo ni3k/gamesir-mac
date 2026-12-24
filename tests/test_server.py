@@ -12,7 +12,7 @@ class ServerTests(unittest.TestCase):
     def setUpClass(cls):
         cls.mgr = Manager()
         cls.mgr.start_demo()
-        cls.server = create_server(manager=cls.mgr, token="test-token", port=0)
+        cls.server = create_server(manager=cls.mgr, token="test-token", port=0, allow_demo=True)
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -123,6 +123,89 @@ class ServerTests(unittest.TestCase):
         status, data, _ = self.req("GET", "/api/models")
         self.assertEqual(status, 200)
         self.assertGreater(len(data["models"]), 10)
+
+
+class GatingAndDebugTests(unittest.TestCase):
+    def _start(self, manager=None, **kwargs):
+        mgr = manager or Manager()
+        server = create_server(manager=mgr, token="test-token", port=0, **kwargs)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return mgr, server, port
+
+    def _call(self, port, method, path, body=None, token="test-token"):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        headers = {"Host": f"127.0.0.1:{port}"}
+        if token:
+            headers["X-GameSir-Token"] = token
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=data, headers=headers)
+        res = conn.getresponse()
+        raw = res.read()
+        ctype = res.getheader("Content-Type", "")
+        conn.close()
+        if "application/json" in ctype:
+            return res.status, json.loads(raw)
+        return res.status, raw
+
+    def test_demo_is_disabled_without_flag(self):
+        mgr, server, port = self._start(allow_demo=False)
+        try:
+            status, data = self._call(port, "GET", "/api/ping")
+            self.assertEqual(status, 200)
+            self.assertFalse(data["demo_allowed"])
+            self.assertFalse(data["debug"])
+            status, data = self._call(port, "POST", "/api/demo", {"enabled": True})
+            self.assertEqual(status, 400)
+            self.assertIn("--demo", data["error"])
+            status, data = self._call(port, "POST", "/api/demo", {"enabled": False})
+            self.assertEqual(status, 400)
+            status, data = self._call(port, "GET", "/api/debug-log")
+            self.assertEqual(status, 400)
+            self.assertIn("--debug", data["error"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            mgr.stop_demo()
+
+    def test_debug_log_records_and_redacts_token(self):
+        import tempfile
+        from pathlib import Path
+        from gamesir_mac import debuglog
+
+        tmp = tempfile.TemporaryDirectory()
+        log_file = Path(tmp.name) / "debug-test.log"
+        mgr, server, port = self._start(allow_demo=True, debug=True, debug_log=str(log_file))
+        try:
+            status, data = self._call(port, "GET", "/api/ping")
+            self.assertEqual(status, 200)
+            self.assertTrue(data["debug"])
+            self.assertEqual(data["debug_log"], str(log_file))
+            # Use the query-string token path to verify it is redacted in the log.
+            status, data = self._call(port, "GET", "/api/ping?token=test-token", token=None)
+            self.assertEqual(status, 200)
+            status, data = self._call(port, "GET", "/api/debug-log")
+            self.assertEqual(status, 200)
+            content = data["content"]
+            self.assertIn("GET /api/ping", content)
+            self.assertIn("token=REDACTED", content)
+            self.assertNotIn("token=test-token", content)
+            self.assertIn("redacted", content.lower())
+            # The file itself exists and holds the same sanitized content.
+            on_disk = log_file.read_text()
+            self.assertIn("GET /api/ping", on_disk)
+            self.assertNotIn("test-token", on_disk)
+            self.assertIn("token=REDACTED", on_disk)
+        finally:
+            server.shutdown()
+            server.server_close()
+            mgr.stop_demo()
+            debuglog.setup(False)
+            tmp.cleanup()
 
 
 if __name__ == "__main__":
