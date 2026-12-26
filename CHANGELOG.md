@@ -30,7 +30,6 @@ First public build of **GameSir Mac**, an unofficial macOS companion for GameSir
 ### Documentation and community
 
 - GitHub issue templates for bugs and experimental controller reports.
-- Automated test and release workflows.
 - Model/PID table, protocol reference, sources and licensing in `docs/`.
 
 ### Known limitations

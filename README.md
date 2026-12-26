@@ -1,7 +1,6 @@
 # GameSir Mac
 
 [![Latest release](https://img.shields.io/github/v/release/ni3k/gamesir-mac?label=release)](https://github.com/ni3k/gamesir-mac/releases/latest)
-[![Tests](https://github.com/ni3k/gamesir-mac/actions/workflows/tests.yml/badge.svg)](https://github.com/ni3k/gamesir-mac/actions/workflows/tests.yml)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 [![macOS 12+](https://img.shields.io/badge/macOS-12%2B-lightgrey.svg)](#install-on-a-macbook)
 
