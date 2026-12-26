@@ -5,12 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gamesir-mac"
 version = "0.1.0"
-description = "GameSir controller companion for macOS: connection guide, live input, profiles and configuration without Windows"
+description = "Unofficial macOS companion for GameSir controllers: full Super Nova & Nova 2 Lite settings, live test, pairing guides, and experimental support for all other models"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "AGPL-3.0-or-later"
 authors = [{ name = "GameSir Mac contributors" }]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/ni3k/gamesir-mac"
+Releases = "https://github.com/ni3k/gamesir-mac/releases"
+Issues = "https://github.com/ni3k/gamesir-mac/issues"
+Discussions = "https://github.com/ni3k/gamesir-mac/discussions"
 
 [project.optional-dependencies]
 hardware = ["hidapi>=0.14", "bleak>=0.21"]

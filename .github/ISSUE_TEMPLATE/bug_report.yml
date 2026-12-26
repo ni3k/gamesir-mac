@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a problem with GameSir Mac
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. For connection or settings problems, please include a debug log:
+
+        1. Start the app with `gamesir-mac --debug --new`.
+        2. Reproduce the problem.
+        3. Click **Debug log** in the app header to download the log.
+        4. Attach the `.log` file here.
+
+        The log is token-redacted, but check it before posting. Do not include passwords or unrelated personal data.
+  - type: input
+    id: model
+    attributes:
+      label: Controller model and connection
+      placeholder: e.g. Super Nova over 2.4 GHz dongle, Nova 2 Lite over Bluetooth
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+      placeholder: What did you do, what happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: 1. Open GameSir Mac... 2. Click...
+  - type: input
+    id: system
+    attributes:
+      label: macOS version and Mac model
+      placeholder: e.g. macOS 15.2 on MacBook Air M2
+  - type: checkboxes
+    id: log
+    attributes:
+      label: Debug log
+      options:
+        - label: I attached a debug log captured with `gamesir-mac --debug --new` (recommended).

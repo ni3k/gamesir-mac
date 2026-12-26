@@ -1,6 +1,11 @@
 # GameSir Mac
 
-An unofficial, macOS-first companion for GameSir controllers: connection/pairing guidance for every family, and a full settings editor for the **Super Nova** and **Nova 2 Lite** without Windows, a VM, or GameSir Connect.
+[![Latest release](https://img.shields.io/github/v/release/ni3k/gamesir-mac?label=release)](https://github.com/ni3k/gamesir-mac/releases/latest)
+[![Tests](https://github.com/ni3k/gamesir-mac/actions/workflows/tests.yml/badge.svg)](https://github.com/ni3k/gamesir-mac/actions/workflows/tests.yml)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
+[![macOS 12+](https://img.shields.io/badge/macOS-12%2B-lightgrey.svg)](#install-on-a-macbook)
+
+An unofficial, macOS-first companion for GameSir controllers: connection/pairing guidance for every family, a full settings editor for the **Super Nova** and **Nova 2 Lite**, and **experimental support** for all other GameSir models — without Windows, a VM, or GameSir Connect.
 
 The app runs a tiny local web server on `127.0.0.1`, opens a control panel in your browser, and talks to the controller through `hidapi` (USB HID) and `bleak` (Bluetooth LE). Everything stays on your Mac; there is no telemetry and no network access required at runtime.
 
@@ -20,20 +25,21 @@ The app runs a tiny local web server on `127.0.0.1`, opens a control panel in yo
 
 **Demo mode** is opt-in: run `gamesir-mac --demo` to load simulated Super Nova and Nova 2 Lite controllers. When started normally, the app has no demo button or demo prompt and only touches real hardware.
 
-## Install on a MacBook
+## Download & install
+
+**Download from [GitHub Releases](https://github.com/ni3k/gamesir-mac/releases/latest)** — grab the source archive, extract it, then run `sh scripts/install-macos.sh` from the extracted folder. Release pages also include the built Python wheel/sdist and full release notes ([CHANGELOG.md](CHANGELOG.md)).
+
+Or install directly with Git:
+
+```sh
+git clone https://github.com/ni3k/gamesir-mac.git
+cd gamesir-mac
+sh scripts/install-macos.sh
+```
 
 Requirements: Python 3.10+ (Homebrew `brew install python`, or python.org) and macOS 12+.
 
-1. Copy this folder to the MacBook (or clone it there).
-2. In Terminal:
-
-   ```sh
-   cd gamesir-mac
-   sh scripts/install-macos.sh
-   ```
-
-   This creates a private venv in `~/.local/share/gamesir-mac/venv`, installs `hidapi` and `bleak`, adds `~/.local/bin/gamesir-mac`, and makes **GameSir Mac.app** in `~/Applications`.
-3. Open **GameSir Mac** from Spotlight/Launchpad, or run `gamesir-mac` in Terminal.
+The installer creates a private venv in `~/.local/share/gamesir-mac/venv`, installs `hidapi` and `bleak`, adds `~/.local/bin/gamesir-mac`, and makes **GameSir Mac.app** in `~/Applications`. After that, open **GameSir Mac** from Spotlight/Launchpad, or run `gamesir-mac` in Terminal. To update later: `cd gamesir-mac && git pull && sh scripts/install-macos.sh` (or download the newer release).
 
 The first time macOS asks whether Terminal/Python may access Bluetooth, allow it (needed only for Nova 2 Lite Bluetooth LE configuration). USB HID needs no permission prompt and no kext.
 
@@ -171,6 +177,14 @@ docs/SOURCES.md            prior art and attribution
 - Super Nova Bluetooth lighting uses the single centre strip colour (the firmware ignores left/right colours and cycles colours itself in Flow/Rainbow effects, so the colour picker is hidden for those). Radar requires firmware 1.15+ and is disabled on older firmware. Vibration/remap/dead zone writes use the verified layouts.
 - macOS Bluetooth permissions are granted per host app (Terminal, iTerm, the .app launcher). If scanning fails, check **System Settings → Privacy & Security → Bluetooth**.
 - `hidapi` opens a HID collection exclusively on macOS. Close GameSir Connect (in a VM) or other tools while using the app.
+
+## Community & support
+
+- **Questions / setups / general chat:** [GitHub Discussions](https://github.com/ni3k/gamesir-mac/discussions)
+- **Bugs / connection problems:** [open an issue](https://github.com/ni3k/gamesir-mac/issues/new/choose) with a debug log (`gamesir-mac --debug --new` → reproduce → click **Debug log**).
+- **Experimental controllers:** try your controller, then share the debug log in the [experimental controller issue template](https://github.com/ni3k/gamesir-mac/issues/new?template=experimental-controller.yml). Reports for Cyclone 2, G7 Pro 8K, Tarantula, T3XS, Nova Vision, Nova Lite, G7 SE and other models directly help prioritise full support.
+- **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md). Protocol captures, tests, UI fixes and documentation improvements are welcome.
+- **Support the project:** star the repo ⭐, share it with other GameSir/macOS users, report issues with logs, or contribute code and hardware findings.
 
 ## Credits and license
 

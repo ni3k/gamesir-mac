@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Community discussions
+    url: https://github.com/ni3k/gamesir-mac/discussions
+    about: Share your setup, ask questions, or discuss controller support
